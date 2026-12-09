@@ -211,26 +211,25 @@ async function Conferencias({ lojas, periodo }: { lojas: string[] | null; period
   const args = { p_loja_ids: lojas, p_inicio: periodo?.inicio ?? null, p_fim: periodo?.fim ?? null };
   let qRef = supabase.from("carteira_referencia").select("loja_id");
   if (lojas) qRef = qRef.in("loja_id", lojas);
-  let qFat = supabase.from("afiliado_fatura").select("loja_id");
+  // conferência 4 (fatura de afiliados, sem período) vem pronta da tabela derivada (cron de hora em hora)
+  let qFat = supabase.from("afiliado_fatura_conf").select("loja_id, mes_validade, despesa, cobertura, a_comissao, a_total, b_comissao, b_total, c_comissao, c_total, bate, calculado_em").order("mes_validade");
   if (lojas) qFat = qFat.in("loja_id", lojas);
-  const [fecha, cart, afil, frete, desconhecidos, refLojas, fatLojas, lojasNome] = await Promise.all([
+  const [fecha, cart, afil, frete, desconhecidos, refLojas, fatLinhas, lojasNome] = await Promise.all([
     seguro<Json>(supabase.rpc("conferencia_pedido_fecha", { ...args, p_limite: 15 })),
     seguro<Json>(supabase.rpc("conferencia_pedido_carteira", { ...args, p_limite: 15 })),
     seguro<Json>(supabase.rpc("conferencia_afiliado_taxa", { ...args, p_limite: 15 })),
     seguro<Json>(supabase.rpc("conferencia_frete_vendedor", { ...args, p_limite: 15 })),
     seguro<Json[]>(supabase.rpc("conferencia_carteira_desconhecidos", { p_loja_ids: lojas })),
     seguro<{ loja_id: string }[]>(qRef),
-    seguro<{ loja_id: string }[]>(qFat),
+    seguro<(Json & { loja_id: string })[]>(qFat),
     seguro<{ id: string; nome: string; apelido: string | null }[]>(supabase.from("lojas").select("id, nome, apelido")),
   ]);
   const nomeLoja = new Map((lojasNome || []).map((l) => [l.id, l.apelido || l.nome]));
   const refIds = Array.from(new Set((refLojas || []).map((r) => r.loja_id)));
-  const fatIds = Array.from(new Set((fatLojas || []).map((r) => r.loja_id)));
-  // conferências sem período (carteira mês a mês × referência; fatura de afiliados): por loja, em paralelo
-  const [confMes, confFat] = await Promise.all([
-    Promise.all(refIds.map(async (id) => ({ id, rows: (await seguro<Json[]>(supabase.rpc("conferencia_carteira_mes", { p_loja: id }))) || [] }))),
-    Promise.all(fatIds.map(async (id) => ({ id, rows: (await seguro<Json[]>(supabase.rpc("conferencia_afiliado_fatura", { p_loja: id }))) || [] }))),
-  ]);
+  const fatIds = Array.from(new Set((fatLinhas || []).map((r) => r.loja_id)));
+  const confFat = fatIds.map((id) => ({ id, rows: (fatLinhas || []).filter((r) => r.loja_id === id) as Json[] }));
+  // conferência 3 (carteira mês a mês × referência, sem período): por loja, em paralelo
+  const confMes = await Promise.all(refIds.map(async (id) => ({ id, rows: (await seguro<Json[]>(supabase.rpc("conferencia_carteira_mes", { p_loja: id }))) || [] })));
   const fatTotal = confFat.reduce((s, x) => s + x.rows.length, 0);
   const fatOk = confFat.reduce((s, x) => s + x.rows.filter((r) => String(r.bate || "") !== "").length, 0);
   const f = fecha || {};
