@@ -289,3 +289,85 @@ Números pedidos na tarefa:
 - Item C (25): pago pelo comprador R$ 1177,57 · custo do SKU R$ 514,21 (7 sem custo cadastrado). PNR 13: pago R$ 547,40 · custo R$ 232,71. Descartados 12: pago R$ 630,17 · custo R$ 281,50.
 - Aba completa (NGK, todos os PNR + todos os descartados da carga de 90 dias): 45 pacotes · pago R$ 2144,59 · custo do SKU R$ 1165,20 (9 sem custo cadastrado).
 Dúvidas ou pendências: nenhuma.
+
+## T-008 — CONCLUÍDA
+Data/hora: 08/12/2026, 23:23:53
+O que foi feito:
+- Diagnóstico: medi cada chamada da aba com os argumentos da tela (4 lojas da conta, 30 dias) pela Management API. Na produção o banco corta consultas do servidor em 25 s, então três delas estouravam e a página esperava até o limite.
+- Causa principal: as conferências varriam `custos_pedido` (7,1 mi de linhas, 2,2 GB) sem índice pelo campo (`residual`/`repasse`) nem pela categoria com os valores; e, dentro das funções SQL (planejadas de forma genérica), o filtro `(p_inicio is null or data >= p_inicio)` impedia o banco de usar o intervalo de datas no índice (conferido com EXPLAIN: com valores concretos usa o índice, com o plano genérico varre tudo). Além disso: `conferencia_pedido_carteira` agregava a carteira inteira antes do join; `conferencia_afiliado_fatura` varria todos os pedidos da loja desde o início e cruzava cada fatura com cada linha de afiliado; `cobertura_escrow_bruto` contava pedidos lendo a tabela `pedidos` (2,8 GB).
+- Correções no banco: 5 índices cobertos criados sem travar as tabelas (`custos_pedido` por loja+campo+data e loja+categoria+data; `carteira_transacoes` por loja+pedido e loja+data; `pedidos` parcial Shopee+efetivado por loja+data); filtros de data reescritos como `data >= coalesce(p_inicio, '-infinity')` em todas as funções da aba; carteira só dos pedidos do período; fatura só nos meses das faturas e agregada por mês antes de cruzar; carteira mês a mês agregada por dia uma vez.
+- Tabelas derivadas (pg_cron no banco): `custos_resumo_dia` (loja, dia, categoria) para a visão mensal — conferida contra a soma direta de NGK em novembro, bate ao centavo — refeita a cada hora para os últimos 45 dias (`rebuild-custos-dia`, 17 * * * *) e inteira às 04h37 (`rebuild-custos-dia-total`); `afiliado_fatura_conf` com o resultado da conferência 4, refeita a cada hora (`rebuild-afiliado-fatura`, 19 * * * *).
+- Tela: a visão mensal e a consulta de pedido carregam primeiro; as conferências e o relatório novo vêm em blocos `<Suspense>` independentes, cada chamada protegida (erro ou mais de 20–25 s mostra "não carregou" sem derrubar a página); `maxDuration = 60` na página de Finanças.
+- Relatório novo "Pedidos com repasse negativo" na aba Custos Shopee (loja e período do topo, exportar CSV): RPCs `pedidos_repasse_negativo(p_loja_ids, p_inicio, p_fim, p_limite)` e `pedidos_repasse_negativo_resumo(...)`, base `pedidos_repasse_negativo_base` e classificador `motivo_repasse_negativo` (maior linha negativa; "Ajustes posteriores" conta como reembolso, total quando cobre a venda). Teste de produção tela × banco em `tests/producao/repasseNegativo.test.ts`.
+- Logs da Vercel: não tenho acesso daqui (precisa de token da Vercel); a confirmação foi pelos tempos medidos com o mesmo cliente e a mesma chave do servidor.
+O que foi publicado (commit, migration, cron): commits 3ec9271, cd111fe, f60373b; migrations 0031 (índices), 0032 (funções), 0033 (margem), 0034 (tabelas derivadas + 3 jobs pg_cron), 0035 (motivo). Build de produção local ok; 140 testes passam.
+Números pedidos na tarefa:
+1. Tempo de cada RPC (Management API, chamadas uma a uma; inclui ~0,7 s de ida e volta):
+
+| RPC | Antes (30 d) | Depois (30 d) | Depois (90 d) |
+|---|---|---|---|
+| custos_mensal | 8.5 s | 2.7 s | 6.2 s |
+| conferencia_pedido_fecha | 94.1 s | 0.7 s | 0.8 s |
+| conferencia_pedido_carteira | 13.0 s | 1.0 s | 1.4 s |
+| conferencia_afiliado_taxa | 69.1 s | 0.8 s | 0.8 s |
+| conferencia_frete_vendedor | 6.9 s | 0.9 s | 1.0 s |
+| conferencia_carteira_desconhecidos | 0.5 s | 0.8 s | 0.6 s |
+| cobertura_escrow_bruto | 16.4 s | 1.6 s | 0.7 s |
+| conferencia_carteira_mes (697c3bf2) | 1.1 s | 1.1 s | 0.7 s |
+| conferencia_carteira_mes (329df5fb) | 22.2 s | 1.0 s | 1.1 s |
+| conferencia_afiliado_fatura (329df5fb) | 94.4 s | 8.9 s | 10.8 s |
+
+   A conferência da fatura (sem período) agora é lida da tabela derivada pela tela (~1 s); a função continua existindo para o cron. `custos_mensal` passou a ler `custos_resumo_dia`.
+2. Carregamento da aba depois da correção, simulando o servidor (cliente supabase com a chave de serviço, os três blocos em paralelo, 4 lojas):
+   - 30 dias: visão mensal 2.4 s · conferências 2.6 s · repasse negativo 2.8 s · página completa 2.8 s (antes: mais de 60 s e não renderizava).
+   - 90 dias: visão mensal 1.3 s · conferências 2.3 s · repasse negativo 3.2 s · página completa 3.2 s (antes: mais de 60 s e não renderizava).
+3. Pedidos com repasse negativo (saldo final < 0), últimos 90 dias:
+
+   **NGK Shopee (90 dias)**
+   - Pedidos com saldo negativo: 293 · total R$ -9.160,24
+   - Por motivo: devolução/reembolso total 225 (R$ -8.039,47); reembolso parcial 48 (R$ -500,90); estorno de venda 7 (R$ -368,36); frete do vendedor maior que a venda 13 (R$ -251,51)
+   - 15 maiores (pedido · data · SKU · venda · saldo · motivo):
+   - 261011AQMB3XY0 · 10/10/2026 · CLIAR220V · R$ 0,00 · R$ -304,72 · devolução/reembolso total
+   - 261016PUJXBW3X · 15/10/2026 · CLIAR220V · R$ 889,90 · R$ -294,98 · devolução/reembolso total
+   - 261012ESAF08PA · 12/10/2026 · CLIAR127V · R$ 0,00 · R$ -228,48 · devolução/reembolso total
+   - 261003N5HW1ST6 · 03/10/2026 · CLIAR220V · R$ 869,90 · R$ -200,52 · devolução/reembolso total
+   - 2610070YR5KEKK · 06/10/2026 · CLIAR220V · R$ 0,00 · R$ -200,11 · devolução/reembolso total
+   - 261014KV28RK6E · 14/10/2026 · CLIAR220V · R$ 889,90 · R$ -183,53 · devolução/reembolso total
+   - 2609165V55KPG6 · 15/09/2026 · CLIAR220V · R$ 849,90 · R$ -181,53 · devolução/reembolso total
+   - 260912TPY0D2NB · 12/09/2026 · CLIAR220V · R$ 819,90 · R$ -159,20 · devolução/reembolso total
+   - 26100704EGK718 · 06/10/2026 · MALVIAPT · R$ 177,90 · R$ -158,97 · devolução/reembolso total
+   - 261014JMX0APJM · 13/10/2026 · CLIAR220V · R$ 889,90 · R$ -152,36 · devolução/reembolso total
+   - 261014KV9GK7VD · 14/10/2026 · BICARO16SPD · R$ 0,00 · R$ -138,50 · devolução/reembolso total
+   - 2610070TBMSPBW · 06/10/2026 · CARROLRS · R$ 0,00 · R$ -138,50 · devolução/reembolso total
+   - 261022AQ5JXU3T · 22/10/2026 · CLIAR127V · R$ 889,90 · R$ -129,46 · devolução/reembolso total
+   - 261011AFKFAPXN · 10/10/2026 · CLIAR127V · R$ 0,00 · R$ -108,96 · devolução/reembolso total
+   - 261024E2EC00XN · 23/10/2026 · CLIAR127V · R$ 0,00 · R$ -108,96 · devolução/reembolso total
+
+   **Pitibiribas Shopee (90 dias)**
+   - Pedidos com saldo negativo: 64 · total R$ -3.364,95
+   - Por motivo: devolução/reembolso total 52 (R$ -3.073,39); reembolso parcial 11 (R$ -281,08); frete do vendedor maior que a venda 1 (R$ -10,48)
+   - 15 maiores (pedido · data · SKU · venda · saldo · motivo):
+   - 26100952T49YJ1 · 08/10/2026 · QUAELEAZ · R$ 0,00 · R$ -184,68 · devolução/reembolso total
+   - 261106KET17YCR · 06/11/2026 · QUAELEAZ · R$ 0,00 · R$ -174,47 · devolução/reembolso total
+   - 261003N8C6QV3S · 03/10/2026 · QUAELEAZ · R$ 0,00 · R$ -166,76 · devolução/reembolso total
+   - 261014KVR7P55D · 14/10/2026 · BICARO16SPD · R$ 0,00 · R$ -131,22 · devolução/reembolso total
+   - 261018V0TAG9MR · 17/10/2026 · CARROLAZ · R$ 0,00 · R$ -109,00 · devolução/reembolso total
+   - 2610070K99KK2Q · 06/10/2026 · QUAELEAZ · R$ 519,00 · R$ -100,86 · devolução/reembolso total
+   - 2609250YGP7VGF · 25/09/2026 · QUAELEVM · R$ 519,00 · R$ -100,28 · devolução/reembolso total
+   - 261024EWVC4PP4 · 24/10/2026 · QUAELEVM · R$ 0,00 · R$ -96,84 · devolução/reembolso total
+   - 261003KPE1YN4P · 02/10/2026 · QUAELEVM · R$ 519,00 · R$ -92,34 · devolução/reembolso total
+   - 260913UYY1WV7E · 12/09/2026 · QUAELERS · R$ 478,90 · R$ -92,18 · devolução/reembolso total
+   - 260930C55GYA1H · 29/09/2026 · QUAELEAZ · R$ 519,00 · R$ -86,27 · devolução/reembolso total
+   - 2611221S101AU8 · 22/11/2026 · MOTELEVA · R$ 366,90 · R$ -79,85 · devolução/reembolso total
+   - 261103AMX34J6R · 02/11/2026 · CARROLRS · R$ 249,90 · R$ -75,39 · devolução/reembolso total
+   - 261006UG3VADWT · 05/10/2026 · QUAELEAZ · R$ 519,00 · R$ -74,12 · devolução/reembolso total
+   - 26110289RFG800 · 01/11/2026 · CARROLAZ · R$ 0,00 · R$ -74,12 · devolução/reembolso total
+
+
+   Observação: venda R$ 0,00 é devolução total (merchant_subtotal zera); o saldo negativo é o que a loja perdeu além da venda (frete e taxas que não voltam). O climatizador (CLIAR220V/127V) concentra os maiores na NGK; o quadriciclo elétrico (QUAELE*) na Pitibiribas.
+4. Margem (aba Produtos & Margem):
+   - CARROLAZ −100%: era a linha do TikTok. O preço médio somava uma venda de R$ 184,79 com um pedido de amostra a R$ 0 (pedidos de afiliado/criador com valor zero) → R$ 92,40. Corrigido no cálculo (migration 0033): pedido a preço zero não entra no preço médio de `variacoes_resumo`; o custo dele continua no CMV. Agora: TikTok R$ 184,79 → margem −10,2%; Shopee NGK R$ 211,97 → −8,3%; Pitibiribas R$ 230,06 e R$ 237,52 → −2,8% e +0,2% (custo R$ 165,07 com taxa Shopee de ~24%: margem real apertada, não é erro).
+   - ABRVIN −36% (TikTok) e −121% (Shopee NGK): custo cadastrado. O custo manual em `custos_variacao` é R$ 26,50 na NGK/Pitibiribas e R$ 18,90 no TikTok, mas o custo do UpSeller (`catalogo_sku`) é R$ 12,50. Com R$ 12,50 a margem na Shopee NGK seria cerca de −31% (preço médio R$ 15,52 com taxa de 44%: item barato com taxa fixa) e no TikTok cerca de −4%. Não alterei custos cadastrados.
+Dúvidas ou pendências:
+- ABRVIN: confirmar qual custo vale (R$ 12,50 do UpSeller ou os R$ 26,50/18,90 manuais) e corrigir em Produtos & Margem; se o UpSeller for a fonte certa, uma próxima tarefa pode fazer a margem usar o custo do UpSeller quando o manual divergir.
+   Correção da linha custos_mensal na tabela acima: com a tabela derivada `custos_resumo_dia`, medida depois de tudo publicado: 1.2 s (30 d) e 1.3 s (90 d), contra 8,5 s antes.
