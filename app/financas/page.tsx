@@ -12,6 +12,8 @@ import Custos from "./Custos";
 import { Tabs, Kpi as KpiUi, Chip as ChipUi } from "../components/ui";
 
 export const dynamic = "force-dynamic";
+// T-008: a aba Custos Shopee transmite blocos com <Suspense>; 60 s dá folga às conferências sem período.
+export const maxDuration = 60;
 
 type Props = {
   searchParams: Promise<{ aba?: string; periodo?: string; loja?: string; ufTend?: string; pMargem?: string; q?: string; semCusto?: string; semVenda?: string; pedido?: string }>;
