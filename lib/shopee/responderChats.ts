@@ -797,6 +797,9 @@ export async function responderChatsLote({
       }
       await auditar("erro", false, textoAcao || null, motivoAcao, { erro: msg.slice(0, 300) });
       // outros erros (token/rede/transitório): deixa pendente pra próxima rodada.
+      // Chave/token recusados: as próximas também vão falhar — para o lote
+      // (não gasta IA à toa) e tenta de novo na próxima rodada.
+      if (/partner_key|access_token|invalid_acceess_token|error_auth|error_permission/i.test(msg)) break;
     }
   }
 

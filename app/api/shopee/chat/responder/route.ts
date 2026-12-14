@@ -98,8 +98,9 @@ export async function GET(request: NextRequest) {
           .then(async (r) => {
             // TEMPORÁRIO (T-009): com folga na rodada, dá a resposta final a até
             // 5 conversas do passivo "aguardando humano" (NGK e Pitibiribas).
+            // Roda ~a cada 10 min (se a Shopee estiver recusando envio, gasta pouco).
             // Some sozinho quando o passivo zera; remover o bloco depois.
-            if (!PASSIVO_T009.includes(loja.lojaId) || r.processados >= 15 || r.erro) return r;
+            if (!PASSIVO_T009.includes(loja.lojaId) || r.processados >= 15 || r.erro || new Date().getUTCMinutes() % 10 >= 2) return r;
             const p = await responderChatsLote({
               lojaId: loja.lojaId,
               limite: 5,
