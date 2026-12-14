@@ -744,13 +744,33 @@ export async function responderChatsTikTokLote({
   let erroEnvio: string | undefined;
   const propostas: ResultadoChatTikTok["propostas"] = [];
 
-  async function marcar(conversationId: string, campos: Record<string, unknown>) {
+  // Corrida com o sync (caso real 14/12, Pitibiribas): o cliente clica em
+  // "Conversar com Vendedor" e manda a pergunta segundos depois; o robô lê a
+  // conversa no meio, trata a 1ª mensagem e, ao gravar precisa_resposta=false,
+  // apagava a pergunta que o sync acabara de registrar — a conversa ficava
+  // parada para sempre. Agora "não precisa resposta" só é gravado se a última
+  // mensagem ainda é a que o robô leu; senão a conversa volta na próxima rodada.
+  async function marcar(
+    c: { conversation_id: string; latest_message_id: string | null },
+    campos: Record<string, unknown>
+  ) {
+    const { precisa_resposta, ultimo_remetente, ...resto } = campos;
+    const limpa = precisa_resposta === false;
     const { error } = await supabase
       .from("chat_conversas")
-      .update(campos)
+      .update(limpa ? resto : campos)
       .eq("marketplace", "tiktok_shop")
-      .eq("conversation_id", conversationId);
+      .eq("conversation_id", c.conversation_id);
     if (error) erroEnvio = `gravar conversa: ${error.message}`;
+    if (!limpa) return;
+    let q = supabase
+      .from("chat_conversas")
+      .update({ precisa_resposta: false, ...(ultimo_remetente !== undefined ? { ultimo_remetente } : {}) })
+      .eq("marketplace", "tiktok_shop")
+      .eq("conversation_id", c.conversation_id);
+    q = c.latest_message_id ? q.eq("latest_message_id", c.latest_message_id) : q.is("latest_message_id", null);
+    const { error: e2 } = await q;
+    if (e2) erroEnvio = `gravar conversa: ${e2.message}`;
   }
 
   for (const c of pendentes) {
@@ -791,7 +811,7 @@ export async function responderChatsTikTokLote({
     }
     if (!cliente) {
       if (enviar) {
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           precisa_resposta: false,
           ultimo_remetente: "loja",
           ...(reprocessar ? { escalada: false, motivo_escala: null } : {}),
@@ -921,7 +941,7 @@ export async function responderChatsTikTokLote({
 
     try {
       if (acao.tipo === "silenciar") {
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
           precisa_resposta: false,
@@ -936,7 +956,7 @@ export async function responderChatsTikTokLote({
       } else if (acao.tipo === "humano") {
         const avisar = !c.escalada || podeReavisar(c.escalada_em);
         const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
           escalada: true,
@@ -989,7 +1009,7 @@ export async function responderChatsTikTokLote({
           // cliente JÁ recebeu a resposta útil; o caso fica em Atendimento.
           const avisar = !c.escalada || podeReavisar(c.escalada_em);
           const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
-          await marcar(c.conversation_id, {
+          await marcar(c, {
             ...base,
             escalada: true,
             motivo_escala: motivo,
@@ -1005,7 +1025,7 @@ export async function responderChatsTikTokLote({
           escalados++;
           await marcarComoLida(t, c.conversation_id);
         } else {
-          await marcar(c.conversation_id, { ...base, escalada: false, motivo_escala: null });
+          await marcar(c, { ...base, escalada: false, motivo_escala: null });
           await marcarComoLida(t, c.conversation_id);
           // Resolvido pelo robô: encerra a sessão de atendimento (sai de
           // "Atribuído") — só se a chave tiktok_encerrar_sessao estiver ligada.
@@ -1024,7 +1044,7 @@ export async function responderChatsTikTokLote({
       // TikTok (conversa antiga): resolve sem envio e conta. Rate limit e erro
       // interno temporário (36009003) não: ficam para a próxima rodada.
       if (reprocessar && !/36009002|36009003|retry later|internal error/i.test(msg)) {
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
           precisa_resposta: false,

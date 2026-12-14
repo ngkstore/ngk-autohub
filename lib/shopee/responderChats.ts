@@ -126,6 +126,34 @@ async function enviarMensagem(token: Token, toId: string, texto: string) {
   return id ? String(id) : null;
 }
 
+// Marca a conversa como lida no Seller Center (best-effort). Usada quando o
+// robô fecha sem responder (agradecimento/ok): sem isso ela ficava "não lida"
+// e parecia aberta para quem olha o Seller Center.
+async function marcarComoLidaShopee(token: Token, conversationId: string, ultimaMsgId: string | null) {
+  if (!ultimaMsgId) return;
+  try {
+    const partnerId = process.env.SHOPEE_PARTNER_ID!;
+    const partnerKey = process.env.SHOPEE_PARTNER_KEY!;
+    const baseUrl = process.env.SHOPEE_API_BASE_URL || BASE_URL_PADRAO;
+    const path = "/api/v2/sellerchat/read_conversation";
+    const timestamp = Math.floor(Date.now() / 1000);
+    const sign = crypto
+      .createHmac("sha256", partnerKey)
+      .update(`${partnerId}${path}${timestamp}${token.accessToken}${token.shopId}`)
+      .digest("hex");
+    const url =
+      `${baseUrl}${path}?partner_id=${partnerId}&timestamp=${timestamp}` +
+      `&access_token=${encodeURIComponent(token.accessToken)}&shop_id=${token.shopId}&sign=${sign}`;
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: Number(conversationId), last_read_message_id: ultimaMsgId }),
+    });
+  } catch {
+    // só o selo de não lida
+  }
+}
+
 // Status do pedido em linguagem de cliente.
 const STATUS_PEDIDO: Record<string, string> = {
   UNPAID: "aguardando pagamento",
@@ -441,13 +469,33 @@ export async function responderChatsLote({
 
   // Grava o estado da conversa; falha de gravação NÃO pode passar em silêncio
   // (a conversa continuaria pendente e o robô responderia de novo).
-  async function marcar(conversationId: string, campos: Record<string, unknown>) {
+  // Corrida com o sync (caso real 14/12, Pitibiribas): o cliente clica em
+  // "Conversar com Vendedor" e manda a pergunta segundos depois; o robô lê a
+  // conversa no meio, trata a 1ª mensagem e, ao gravar precisa_resposta=false,
+  // apagava a pergunta que o sync acabara de registrar — a conversa ficava
+  // parada para sempre. Agora "não precisa resposta" só é gravado se a última
+  // mensagem ainda é a que o robô leu; senão a conversa volta na próxima rodada.
+  async function marcar(
+    c: { conversation_id: string; latest_message_id: string | null },
+    campos: Record<string, unknown>
+  ) {
+    const { precisa_resposta, ultimo_remetente, ...resto } = campos;
+    const limpa = precisa_resposta === false;
     const { error } = await supabase
       .from("chat_conversas")
-      .update(campos)
+      .update(limpa ? resto : campos)
       .eq("marketplace", "shopee")
-      .eq("conversation_id", conversationId);
+      .eq("conversation_id", c.conversation_id);
     if (error) erroEnvio = `gravar conversa: ${error.message}`;
+    if (!limpa) return;
+    let q = supabase
+      .from("chat_conversas")
+      .update({ precisa_resposta: false, ...(ultimo_remetente !== undefined ? { ultimo_remetente } : {}) })
+      .eq("marketplace", "shopee")
+      .eq("conversation_id", c.conversation_id);
+    q = c.latest_message_id ? q.eq("latest_message_id", c.latest_message_id) : q.is("latest_message_id", null);
+    const { error: e2 } = await q;
+    if (e2) erroEnvio = `gravar conversa: ${e2.message}`;
   }
 
   for (const c of pendentes) {
@@ -651,7 +699,7 @@ export async function responderChatsLote({
     try {
       if (acao.tipo === "silenciar") {
         // Agradecimento/ok/figurinha: não responde nem escala.
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: c.latest_message_id,
           precisa_resposta: false,
           escalada: false,
@@ -660,11 +708,12 @@ export async function responderChatsLote({
           confianca,
         });
         silenciadas++;
+        await marcarComoLidaShopee(token, c.conversation_id, c.latest_message_id);
         await auditar("resolvida_sem_envio", true, null, "sem_pergunta");
       } else if (acao.tipo === "humano") {
         // Não envia nada: modo aprovação ou a IA não conseguiu responder.
         const avisar = !c.escalada || podeReavisar(c.escalada_em);
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: c.latest_message_id,
           escalada: true,
           motivo_escala: `${PREFIXO_ESCALA}: ${acao.motivo}`,
@@ -721,7 +770,7 @@ export async function responderChatsLote({
           // tela Atendimento Pendente para você decidir.
           const avisar = !c.escalada || podeReavisar(c.escalada_em);
           const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
-          await marcar(c.conversation_id, {
+          await marcar(c, {
             ...base,
             escalada: true,
             motivo_escala: motivo,
@@ -737,7 +786,7 @@ export async function responderChatsLote({
           escalados++;
         } else {
           // Resposta que resolve: sai da tela Atendimento Pendente.
-          await marcar(c.conversation_id, { ...base, escalada: false, motivo_escala: null });
+          await marcar(c, { ...base, escalada: false, motivo_escala: null });
         }
         await auditar(acao.tipo === "escalar" ? "escalada_enviada" : "enviada", true, acao.texto || null, motivoAcao, { message_id: msgId });
       }
@@ -757,7 +806,7 @@ export async function responderChatsLote({
         } catch {
           // nem a orientação passou: fica pendente pra você (o Telegram abaixo avisa)
         }
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: c.latest_message_id,
           escalada: true,
           escalada_em: agora,
@@ -783,7 +832,7 @@ export async function responderChatsLote({
       // falou nos últimos 7 dias / comprou em 30 dias / tem devolução aberta):
       // nem manualmente dá. Marca como resolvida sem envio (sai da tela).
       if (/forbidden|only message the buyer/i.test(msg)) {
-        await marcar(c.conversation_id, {
+        await marcar(c, {
           ultimo_tratado_msg_id: c.latest_message_id,
           precisa_resposta: false,
           escalada: false,
