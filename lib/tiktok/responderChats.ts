@@ -1028,8 +1028,9 @@ export async function responderChatsTikTokLote({
       const msg = e instanceof Error ? e.message : String(e);
       erroEnvio = msg;
       // No passivo (T-009) a recusa de envio quase sempre é a janela do
-      // TikTok (conversa antiga): resolve sem envio e conta. Rate limit não.
-      if (reprocessar && !/36009002/.test(msg)) {
+      // TikTok (conversa antiga): resolve sem envio e conta. Rate limit e erro
+      // interno temporário (36009003) não: ficam para a próxima rodada.
+      if (reprocessar && !/36009002|36009003|retry later|internal error/i.test(msg)) {
         await marcar(c.conversation_id, {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
