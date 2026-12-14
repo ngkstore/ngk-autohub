@@ -17,6 +17,8 @@ export const maxDuration = 300;
 
 const CHAVE_ATIVO = "responder_chat_ativo";
 const CHAVE_AUTONOMO = "responder_chat_autonomo";
+// Lojas do passivo da T-009 (NGK Shopee e Pitibiribas Shopee).
+const PASSIVO_T009 = ["329df5fb-0d8f-4eb5-af36-ff216152cedf", "697c3bf2-2aea-48ba-90b1-c2beda4e4f1f"];
 
 function agregar(resultados: ResultadoChat[]) {
   return resultados.reduce(
@@ -92,7 +94,23 @@ export async function GET(request: NextRequest) {
           limite: 15,
           enviar: true,
           autonomo: !!autonomos[loja.contaId!],
-        }).catch((e) => ({
+        })
+          .then(async (r) => {
+            // TEMPORÁRIO (T-009): com folga na rodada, dá a resposta final a até
+            // 5 conversas do passivo "aguardando humano" (NGK e Pitibiribas).
+            // Some sozinho quando o passivo zera; remover o bloco depois.
+            if (!PASSIVO_T009.includes(loja.lojaId) || r.processados >= 15 || r.erro) return r;
+            const p = await responderChatsLote({
+              lojaId: loja.lojaId,
+              limite: 5,
+              enviar: true,
+              autonomo: true,
+              reprocessar: true,
+              tarefa: "T-009",
+            }).catch(() => null);
+            return p ? { ...r, passivo: { processados: p.processados, enviados: p.enviados, escalados: p.escalados, silenciadas: p.silenciadas, foraJanela: p.foraJanela, erro: p.erro } } : r;
+          })
+          .catch((e) => ({
           processados: 0,
           enviados: 0,
           escalados: 0,
