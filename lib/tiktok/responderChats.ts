@@ -636,6 +636,8 @@ const ORIENTACAO_TIKTOK: Record<string, string[]> = {
 // canal é o de afiliados do TikTok Shop, não o chat de compradores.
 const RE_PARCERIA =
   /parceri|afiliad|criador|criadora|influenc|divulg|\blives?\b|v[ií]deos? (pra|para|do|dos|de) (voc[eê]s|tiktok|seu|seus)|amostra|comiss[aã]o|vitrine|trabalh(o|ar) com|impulsion|proposta|conte[uú]do/i;
+const RE_PARCERIA_FORTE =
+  /parceri|sou (afiliad|criador|criadora|influenc)|divulgar (seus|os|o|nossos) produto|fazer (um |uma )?(v[ií]deo|live)s? (pra|para|de|dos?) (voc[eê]s|seus produtos|loja)/i;
 const ORIENTACAO_PARCERIA = [
   "Que bom que você quer divulgar nossos produtos! Parcerias com criadores são tratadas pelo canal de afiliados do TikTok Shop, não por este chat. No app, entre no Centro de Criadores (TikTok Shop para criadores) > Afiliado, procure a nossa loja e adicione os produtos à sua vitrine pelo plano aberto — ou mande a proposta pelo chat de afiliados de lá, que é por onde a equipe de parcerias responde 🙏",
   "Obrigado pelo interesse em trabalhar com a gente! Esse assunto é tratado no canal de afiliados do TikTok Shop: no Centro de Criadores > Afiliado você encontra a nossa loja, adiciona os produtos à sua vitrine e fala com a equipe de parcerias pelo chat de afiliados. Por aqui é só o atendimento de pedidos 🙏",
@@ -889,6 +891,17 @@ export async function responderChatsTikTokLote({
         const ultima = (ultimaDaLoja?.texto || "").trim();
         acao = { tipo: "responder", texto: orientacoes.find((o) => o !== ultima) ?? orientacoes[0] };
       }
+    }
+    // Parceria explícita na última fala do cliente e a IA respondeu outra coisa:
+    // vai a orientação do canal de afiliados (caso real na simulação da T-009).
+    if (
+      autonomo &&
+      acao.tipo === "responder" &&
+      RE_PARCERIA_FORTE.test(pergunta) &&
+      !/afiliad|criador/i.test(acao.texto)
+    ) {
+      const ultima = (ultimaDaLoja?.texto || "").trim();
+      acao = { tipo: "responder", texto: ORIENTACAO_PARCERIA.find((o) => o !== ultima) ?? ORIENTACAO_PARCERIA[0] };
     }
     const textoAcao = acao.tipo === "responder" || acao.tipo === "escalar" ? acao.texto : "";
     const motivoAcao = acao.tipo === "escalar" || acao.tipo === "humano" ? acao.motivo : undefined;
