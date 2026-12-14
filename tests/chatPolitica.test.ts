@@ -23,8 +23,12 @@ describe("política T-009 (robô resolve, não promete retorno)", () => {
     expect(contemPromessaRetorno("Abra a Devolução/Reembolso pelo app em Eu > Minhas Compras.")).toBe(false);
   });
 
-  it("agradecimento não responde nem escala", () => {
-    expect(decidirAcao({ ...base, decisao: d({ sem_pergunta: true }) })).toEqual({ tipo: "silenciar" });
+  it("agradecimento recebe encerramento curto (última fala é da loja)", () => {
+    const a = decidirAcao({ ...base, decisao: d({ sem_pergunta: true }) });
+    expect(a.tipo).toBe("responder");
+    if (a.tipo === "responder") expect(a.texto.length).toBeGreaterThan(5);
+    const b = decidirAcao({ ...base, decisao: d({ sem_pergunta: true, resposta: "Por nada! 😊" }) });
+    expect(b).toEqual({ tipo: "responder", texto: "Por nada! 😊" });
   });
 
   it("precisa_humano sem motivo da lista vira resposta", () => {
@@ -50,11 +54,11 @@ describe("política T-009 (robô resolve, não promete retorno)", () => {
     expect(decidirAcao({ ...base, bloqueadaPorContato: true, decisao: d({}) })).toEqual({ tipo: "responder", texto: MSG_SO_CHAT });
   });
 
-  it("anexo: pede detalhes, depois orienta, depois fica quieto", () => {
+  it("anexo: pede detalhes, depois orienta, depois encerra", () => {
     const s = { ...base, temTextoCliente: false, decisao: null };
     expect(decidirAcao({ ...s, ultimaMsgLoja: "" })).toEqual({ tipo: "responder", texto: MSG_PEDIR_DETALHES });
     expect(decidirAcao({ ...s, ultimaMsgLoja: MSG_PEDIR_DETALHES })).toEqual({ tipo: "responder", texto: MSG_ANEXO_ORIENTA });
-    expect(decidirAcao({ ...s, ultimaMsgLoja: MSG_ANEXO_ORIENTA })).toEqual({ tipo: "silenciar" });
+    expect(decidirAcao({ ...s, ultimaMsgLoja: MSG_ANEXO_ORIENTA }).tipo).toBe("responder");
   });
 
   it("modo aprovação: escala vai pra você sem enviar", () => {

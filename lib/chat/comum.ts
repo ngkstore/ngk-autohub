@@ -95,8 +95,8 @@ O QUE RESPONDER EM CADA CASO:
 - Parceria, afiliado, criador, influenciador, live, amostra: responda com simpatia que parcerias são tratadas pelo canal de afiliados da ${p.nome} (no app de criadores/afiliados, procurando a nossa loja). Não escale e não passe contato.
 - Pergunta de produto: responda com a descrição e os atributos do anúncio. Se o dado não estiver lá, responda com o que se sabe e sugira conferir a descrição, as fotos e as variações do anúncio. Nunca invente o dado e nunca prometa que alguém vai confirmar.
 
-MENSAGEM SEM PERGUNTA — não responda:
-- Se as últimas mensagens do cliente (depois da última resposta da loja) são só agradecimento, "ok", "tá bom", "beleza", emoji, figurinha, "mensagem apagada" ou despedida, sem nenhuma pergunta ou pedido: sem_pergunta=true, precisa_humano=false e resposta="".
+MENSAGEM SEM PERGUNTA — encerramento curto:
+- Se as últimas mensagens do cliente (depois da última resposta da loja) são só agradecimento, "ok", "tá bom", "beleza", emoji, figurinha, "mensagem apagada" ou despedida, sem nenhuma pergunta ou pedido: sem_pergunta=true, precisa_humano=false e resposta = uma frase curta e simpática de encerramento (ex.: "Por nada! Qualquer coisa é só chamar por aqui 😊"). A última mensagem da conversa é sempre da loja.
 
 QUANDO ESCALAR (precisa_humano=true) — SÓ nestes casos, com motivo_escala:
 - "desconto": pede desconto, cupom especial ou negociação de preço.
@@ -165,7 +165,7 @@ const ESQUEMA_DECISAO = {
 
 export const FORMATO_RESPOSTA = `Categorias: "produto" | "envio_prazo" | "pagamento" | "devolucao_reembolso" | "defeito" | "outro".
 
-Responda em JSON com os campos: categoria, confianca ("alta" ou "baixa"), sem_pergunta (true/false), precisa_humano (true/false), motivo_escala ("nenhum" | "desconto" | "frete_loja" | "nf_reemitir" | "juridico") e resposta (o texto que vai para o cliente; vazio só quando sem_pergunta=true).`;
+Responda em JSON com os campos: categoria, confianca ("alta" ou "baixa"), sem_pergunta (true/false), precisa_humano (true/false), motivo_escala ("nenhum" | "desconto" | "frete_loja" | "nf_reemitir" | "juridico") e resposta (o texto que vai para o cliente; nunca vazio).`;
 
 // Pede a decisão à IA. Saída estruturada (JSON garantido pelo schema): antes o
 // JSON vinha em texto livre e, quando quebrava, o cliente recebia o "pode me
@@ -236,14 +236,20 @@ const PRONTAS_LEGADO = [
   "Recebido! Alguém da nossa equipe vai olhar o que você mandou e te responde por aqui 🙏",
 ];
 
-// A IA repetiu exatamente o que a loja acabou de dizer (cliente só disse "ok").
-const MSGS_ENCERRAMENTO = [
-  "Estou por aqui! Se precisar de mais alguma coisa, é só chamar 😊",
-  "Qualquer coisa é só falar por aqui, tá? 😊",
-];
-
 const diferenteDaUltima = (opcoes: string[], ultima: string) =>
   opcoes.find((o) => o !== ultima.trim()) ?? opcoes[0];
+
+// Encerramento: a ÚLTIMA mensagem da conversa é sempre da loja (encerra a
+// conversa e conta na taxa de resposta da plataforma — pedido do Gabriel, 14/12).
+// Usado quando o cliente só agradece/diz ok e quando a IA repetiria a loja.
+const MSGS_ENCERRAMENTO = [
+  "Por nada! Qualquer coisa é só chamar por aqui 😊",
+  "Estou por aqui! Se precisar de mais alguma coisa, é só chamar 😊",
+  "Qualquer coisa é só falar por aqui, tá? 😊",
+  "Combinado! Conte com a gente por aqui 😊",
+];
+const encerramento = (ultima: string) => diferenteDaUltima(MSGS_ENCERRAMENTO, ultima);
+
 
 const PRONTAS = new Set([
   ...PRONTAS_LEGADO,
@@ -263,7 +269,8 @@ export type Acao =
   // caso que só a loja decide (desconto, frete, NF, jurídico): envia a resposta
   // útil (se houver texto) E deixa a conversa na tela Atendimento Pendente
   | { tipo: "escalar"; texto: string; motivo: MotivoEscala }
-  // mensagem sem pergunta (agradecimento, ok, figurinha): não envia, marca tratada
+  // não envia e marca tratada — não é mais usado no autônomo (a última fala é
+  // sempre da loja); fica para compatibilidade
   | { tipo: "silenciar" }
   // não envia nada e vai pra você — modo NÃO-autônomo (você aprova) ou falha da IA
   | { tipo: "humano"; motivo: string };
@@ -289,7 +296,7 @@ export function decidirAcao({
 
   if (bloqueadaPorContato) {
     if (!autonomo) return { tipo: "humano", motivo: "contato_externo" };
-    return repetida(MSG_SO_CHAT) ? { tipo: "silenciar" } : { tipo: "responder", texto: MSG_SO_CHAT };
+    return { tipo: "responder", texto: repetida(MSG_SO_CHAT) ? encerramento(ultima) : MSG_SO_CHAT };
   }
 
   if (!temTextoCliente) {
@@ -299,11 +306,15 @@ export function decidirAcao({
     if (ultima !== MSG_PEDIR_DETALHES && ultima !== MSG_ANEXO_ORIENTA)
       return { tipo: "responder", texto: MSG_PEDIR_DETALHES };
     if (ultima === MSG_PEDIR_DETALHES) return { tipo: "responder", texto: MSG_ANEXO_ORIENTA };
-    return { tipo: "silenciar" };
+    return { tipo: "responder", texto: encerramento(ultima) };
   }
 
   if (!decisao) return { tipo: "humano", motivo: "ia_sem_resposta" };
-  if (decisao.sem_pergunta === true && !decisao.precisa_humano) return { tipo: "silenciar" };
+  // Agradecimento/ok: encerra com uma frase curta (a da IA ou uma pronta).
+  if (decisao.sem_pergunta === true && !decisao.precisa_humano) {
+    const ok = resposta && !repetida(resposta) && !contemPromessaRetorno(resposta) && resposta.length <= 160;
+    return { tipo: "responder", texto: ok ? resposta : encerramento(ultima) };
+  }
   if (!resposta) return { tipo: "humano", motivo: "ia_sem_resposta" };
   // Quem chama já pediu reescrita; se a promessa ficou, não envia.
   if (contemPromessaRetorno(resposta)) return { tipo: "humano", motivo: "promessa" };
@@ -320,12 +331,12 @@ export function decidirAcao({
     return repetida(resposta) ? { tipo: "humano", motivo: "repetida" } : { tipo: "responder", texto: resposta };
   }
 
-  if (escala) return { tipo: "escalar", texto: repetida(resposta) ? "" : resposta, motivo: motivo! };
+  if (escala) return { tipo: "escalar", texto: repetida(resposta) ? encerramento(ultima) : resposta, motivo: motivo! };
 
   // Anti-papagaio: nunca manda de novo o texto que a loja acabou de enviar.
   return {
     tipo: "responder",
-    texto: repetida(resposta) ? diferenteDaUltima(MSGS_ENCERRAMENTO, ultima) : resposta,
+    texto: repetida(resposta) ? encerramento(ultima) : resposta,
   };
 }
 
