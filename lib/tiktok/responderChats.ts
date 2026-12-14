@@ -4,15 +4,21 @@ import { chamarTikTok } from "@/lib/tiktok/client";
 import { garantirTokenTikTok, type LinhaTokenTikTok } from "@/lib/tiktok/token";
 import { enviarTelegram } from "@/lib/telegram";
 import {
+  AVISO_PROMESSA,
   contemContatoExterno,
+  contemPromessaRetorno,
   decidirAcao,
   decidirResposta,
-  estaAguardandoHumano,
+  FORMATO_RESPOSTA,
   podeReavisar,
+  politicaAtendimento,
   PREFIXO_AGUARDANDO,
-  REGRA_SEM_PROMESSA,
+  PREFIXO_ESCALA,
+  rotuloMotivoEscala,
+  type Acao,
   type Decisao,
 } from "@/lib/chat/comum";
+import { registrarGravacao } from "@/lib/chat/auditoria";
 
 const BASE_PATH = "/customer_service/202309";
 
@@ -30,23 +36,13 @@ COMO ESCREVER (muito importante):
 - No máximo 1 emoji. Não repita o nome do cliente, não encha de exclamações.
 - Vá direto na informação que resolve, com gentileza. Sem enrolação e sem prometer o que não pode cumprir.
 
-O QUE VOCÊ RESOLVE (responda, não escale):
-- Produto: responda com base no que o cliente perguntou.
-- Envio/prazo: o pedido é despachado dentro do prazo; o prazo de ENTREGA aparece no acompanhamento do pedido no app do TikTok Shop.
-
-PEDIDO, PAGAMENTO, REEMBOLSO E PRODUTO COM PROBLEMA — a solução é SEMPRE pelo próprio TikTok Shop, nunca pela loja (a loja não vê pagamento, não faz estorno e não mexe no pedido depois de feito):
-- Defeito, veio errado, faltando peça/item, quebrado, não funciona, ou "consta entregue mas não recebi": abrir a devolução/reembolso pelo app (Pedidos > o pedido > Devolver/Reembolsar), escolher o motivo e anexar fotos. O TikTok analisa e a loja aprova por lá. Explique o passo a passo com acolhimento.
-- Reembolso que não caiu, valor cobrado diferente, pagamento feito e pedido "aguardando pagamento", cobrança em dobro: quem processa pagamento e estorno é o TikTok Shop. Oriente a conferir em Pedidos > o pedido > detalhes do reembolso/pagamento e, se passou do prazo ou está errado, falar com o Suporte do TikTok Shop pelo app (Perfil > Suporte ao cliente / Central de Ajuda > Fale conosco) — eles resolvem direto.
-- Cancelar ou alterar pedido (cor, tamanho, quantidade, endereço, nome): o cliente faz pelo app antes do envio (Pedidos > o pedido > Cancelar) e refaz o pedido do jeito certo; depois do envio, recusa a entrega ou abre a devolução pelo app.
-- Atraso, extravio, rastreio parado: acompanhar pelo app; se passou do prazo, Suporte do TikTok Shop pelo app.
-Tudo isso resolve: precisa_humano=false, confianca="alta". Nunca diga que a loja vai "verificar o pagamento/reembolso/valor" — ela não consegue.
-
 O QUE VOCÊ NÃO ENXERGA — regra crítica:
-- Você NÃO tem acesso ao sistema de pedidos nem ao estoque: só vê o que está na conversa (inclusive os cartões de produto/pedido/rastreio, quando aparecem). Então NÃO peça o número do pedido "pra verificar" e não diga que vai conferir onde o pedido está — você não consegue.
+- Você NÃO tem acesso ao sistema de pedidos nem ao estoque: só vê o que está na conversa (inclusive os cartões de produto/pedido/rastreio, quando aparecem). Então NÃO peça o número do pedido "pra verificar" e não diga que vai conferir onde o pedido está — você não consegue. O andamento do pedido aparece em Pedidos > o pedido > Rastrear, no app.
 - Medida, cor, material, compatibilidade: só confirme se a informação estiver na conversa (por exemplo no nome do produto do cartão). Senão, diga que os detalhes estão na descrição do anúncio — nunca confirme "de cabeça".
 - "Homem Aranha", "Homem de Ferro", "Frozen", "Barbie" etc. são TEMAS/personagens dos produtos infantis (bicicleta, cozinha, carrinho). "tem homem aranha?" = pergunta se existe a versão com esse personagem — não é arranhão nem defeito.
+- A loja não vê pagamento, não faz estorno e não mexe no pedido depois de feito: isso é sempre pelo próprio TikTok Shop.
 
-${REGRA_SEM_PROMESSA}
+${politicaAtendimento("tiktok")}
 
 DISPONIBILIDADE / CORES / VARIAÇÕES — regra crítica:
 - Se perguntarem sobre uma cor/variação, diga que as opções disponíveis aparecem nas variações do anúncio na hora de comprar.
@@ -56,13 +52,7 @@ CONTATO FORA DO TIKTOK SHOP — regra crítica:
 - NUNCA peça nem ofereça WhatsApp, telefone, celular, e-mail, Instagram, Telegram, link ou qualquer contato fora do TikTok Shop.
 - Todo o atendimento acontece aqui, pelo chat. Se o cliente pedir contato externo, responda com gentileza que a loja atende só por aqui e resolva a dúvida por aqui.
 
-PARCERIA / CRIADOR / AFILIADO (proposta de divulgar, fazer vídeo ou live, amostra, comissão): não é assunto deste chat. Responda com simpatia que parcerias são tratadas pelo canal de afiliados do TikTok Shop: no app, Centro de Criadores > Afiliado, achar a nossa loja, adicionar os produtos à vitrine pelo plano aberto ou mandar a proposta pelo chat de afiliados de lá. precisa_humano=false. Nunca prometa que "a equipe vai analisar a proposta" por aqui.
-
-QUANDO precisa_humano=true (raro): só quando o cliente pede algo que SÓ a loja decide e que não existe no fluxo do app — enviar uma peça avulsa sem devolver, desconto, reenvio por conta da loja, personalização do produto. Problema de pedido, pagamento, reembolso, defeito ou item faltando NÃO é caso de humano: é orientação pelo TikTok Shop (acima). Se a conversa mostra que a loja JÁ disse que ia verificar/retornar e o cliente está cobrando, dê a orientação pelo TikTok Shop em vez de repetir a promessa. Nesses casos o sistema avisa uma pessoa da equipe na hora, e o campo "resposta" deve ser UMA mensagem curta e tranquila que (1) quando existir, diga o que o cliente JÁ pode fazer agora pelo app do TikTok Shop (ex.: abrir a devolução/reembolso do pedido) e (2) diga que alguém da equipe vai olhar o caso e responder por aqui — sem prazo em minutos e sem mencionar processos internos. O campo "resposta" NUNCA fica vazio: todo cliente recebe uma resposta.
-
-Categorias: "produto" | "envio_prazo" | "pagamento" | "devolucao_reembolso" | "defeito" | "outro".
-
-Responda em JSON com os campos: categoria, confianca ("alta" ou "baixa"), precisa_humano (true/false) e resposta (o texto que vai para o cliente).`;
+${FORMATO_RESPOSTA}`;
 }
 
 // ── API helpers ──────────────────────────────────────────────────────────────
@@ -655,28 +645,41 @@ export type ResultadoChatTikTok = {
   processados: number;
   enviados: number;
   escalados: number;
+  silenciadas?: number;
+  foraJanela?: number;
   propostas: Array<{
     conversation_id: string;
     cliente: string;
     pergunta: string;
     categoria: string;
     confianca: string;
-    acao: "responder" | "escalar";
+    acao: "responder" | "escalar" | "silenciar";
     resposta: string;
+    motivo?: string;
   }>;
   erro?: string;
 };
+
+// Conversa reprocessada (T-009): a regra antiga prometeu retorno e ninguém voltou.
+const NOTA_REPROCESSO =
+  "ATENÇÃO: a última mensagem da loja nesta conversa foi uma promessa de que a equipe ia responder, e ninguém voltou. Ignore essa promessa: responda AGORA, de forma definitiva, à dúvida ou pedido do cliente que veio antes dela, começando com um pedido de desculpa curto pela demora. sem_pergunta=true só se o cliente não fez nenhuma pergunta nem pedido em toda a conversa.\n\n";
+
+const JANELA_TIKTOK_DIAS = 7;
 
 export async function responderChatsTikTokLote({
   lojaId,
   limite = 10,
   enviar = false,
   autonomo = false,
+  reprocessar = false,
+  tarefa,
 }: {
   lojaId: string;
   limite?: number;
   enviar?: boolean;
   autonomo?: boolean;
+  reprocessar?: boolean;
+  tarefa?: string;
 }): Promise<ResultadoChatTikTok> {
   // Nome da loja
   const { data: loja } = await supabase
@@ -687,31 +690,62 @@ export async function responderChatsTikTokLote({
   const nomeLoja = loja?.nome || "NGK Store";
   const system = montarSystem(nomeLoja);
 
-  // Pendentes (mais antigo primeiro). Busca folgada e filtra aqui: as já
-  // tratadas que esperam você continuam com precisa_resposta=true e, com um
-  // limite curto, ocupavam a janela inteira e travavam a fila.
-  const { data: candidatas } = await supabase
-    .from("chat_conversas")
-    .select(
-      "conversation_id, to_name, to_id, ultimo_tratado_msg_id, ultima_mensagem, latest_message_id, cliente_msg_id, escalada, motivo_escala, escalada_em"
-    )
-    .eq("marketplace", "tiktok_shop")
-    .eq("loja_id", lojaId)
-    .eq("precisa_resposta", true)
-    .order("ultima_mensagem_ts", { ascending: true })
-    .limit(200);
+  const colunas =
+    "conversation_id, to_name, to_id, ultimo_tratado_msg_id, ultima_mensagem, latest_message_id, cliente_msg_id, escalada, motivo_escala, escalada_em";
+  type Linha = {
+    conversation_id: string;
+    to_name: string;
+    to_id: string | null;
+    ultimo_tratado_msg_id: string | null;
+    ultima_mensagem: string | null;
+    latest_message_id: string | null;
+    cliente_msg_id: string | null;
+    escalada: boolean | null;
+    motivo_escala: string | null;
+    escalada_em: string | null;
+  };
+  let pendentes: Linha[];
+  if (reprocessar) {
+    // T-009: conversas que a regra antiga deixou "aguardando humano", na janela.
+    const desde = (Date.now() - JANELA_TIKTOK_DIAS * 864e5) * 1_000_000; // ns
+    const { data } = await supabase
+      .from("chat_conversas")
+      .select(colunas)
+      .eq("marketplace", "tiktok_shop")
+      .eq("loja_id", lojaId)
+      .eq("escalada", true)
+      .like("motivo_escala", `${PREFIXO_AGUARDANDO}%`)
+      .gt("ultima_mensagem_ts", desde)
+      .order("ultima_mensagem_ts", { ascending: false })
+      .limit(limite);
+    pendentes = (data || []) as Linha[];
+  } else {
+    // Pendentes (mais antigo primeiro). Busca folgada e filtra aqui: as já
+    // tratadas continuam com precisa_resposta=true e, com um limite curto,
+    // ocupavam a janela inteira e travavam a fila.
+    const { data: candidatas } = await supabase
+      .from("chat_conversas")
+      .select(colunas)
+      .eq("marketplace", "tiktok_shop")
+      .eq("loja_id", lojaId)
+      .eq("precisa_resposta", true)
+      .order("ultima_mensagem_ts", { ascending: true })
+      .limit(200);
 
-  const pendentes = (candidatas || [])
-    .filter((c) => (c.ultimo_tratado_msg_id || "") !== (c.cliente_msg_id || c.latest_message_id || ""))
-    .slice(0, limite);
+    pendentes = ((candidatas || []) as Linha[])
+      .filter((c) => (c.ultimo_tratado_msg_id || "") !== (c.cliente_msg_id || c.latest_message_id || ""))
+      .slice(0, limite);
+  }
 
-  if (!pendentes.length) return { processados: 0, enviados: 0, escalados: 0, propostas: [] };
+  if (!pendentes.length) return { processados: 0, enviados: 0, escalados: 0, silenciadas: 0, propostas: [] };
 
   const t = await obterTokenTikTok(lojaId);
   const client = new Anthropic();
 
   let enviados = 0;
   let escalados = 0;
+  let silenciadas = 0;
+  let foraJanela = 0;
   let erroEnvio: string | undefined;
   const propostas: ResultadoChatTikTok["propostas"] = [];
 
@@ -725,6 +759,21 @@ export async function responderChatsTikTokLote({
   }
 
   for (const c of pendentes) {
+    const auditar = (acaoLog: string, ok: boolean, texto: string | null, motivo?: string | null, resp?: Record<string, unknown>) =>
+      tarefa
+        ? registrarGravacao({
+            tarefa,
+            marketplace: "tiktok_shop",
+            loja_id: lojaId,
+            alvo: c.conversation_id,
+            acao: acaoLog,
+            texto,
+            motivo: motivo ?? null,
+            ok,
+            resposta: { cliente: c.to_name, ...(resp || {}) },
+          })
+        : Promise.resolve();
+
     // Buscar mensagens
     const msgResp = await carregarMensagens(t, c.conversation_id);
     if (msgResp.code !== 0) {
@@ -737,16 +786,26 @@ export async function responderChatsTikTokLote({
     // assistente do TikTok podem já ter respondido (evita resposta em dobro).
     const analise = analisarConversa(msgResp.msgs);
     // Reprocesso explícito (conversa escalada devolvida à fila com
-    // ultimo_tratado_msg_id = null): responde de novo mesmo que a última fala
-    // seja o aviso de espera do próprio robô — ex.: mudou a regra e o cliente
-    // precisa receber a orientação certa. A referência é a última fala dele.
-    const reprocesso = !!c.escalada && !c.ultimo_tratado_msg_id;
+    // ultimo_tratado_msg_id = null, ou o passivo da T-009): responde de novo
+    // mesmo que a última fala seja o aviso de espera do próprio robô. A
+    // referência é a última fala do cliente.
+    const reprocesso = reprocessar || (!!c.escalada && !c.ultimo_tratado_msg_id);
     let cliente = analise.aguardando ? analise.cliente : null;
     if (!cliente && reprocesso) {
       cliente = [...analise.msgs].reverse().find((m) => m.sender?.role === "BUYER") || null;
     }
     if (!cliente) {
-      if (enviar) await marcar(c.conversation_id, { precisa_resposta: false, ultimo_remetente: "loja" });
+      if (enviar) {
+        await marcar(c.conversation_id, {
+          precisa_resposta: false,
+          ultimo_remetente: "loja",
+          ...(reprocessar ? { escalada: false, motivo_escala: null } : {}),
+        });
+        if (reprocessar) {
+          silenciadas++;
+          await auditar("resolvida_sem_envio", true, null, "sem_mensagem_do_cliente");
+        }
+      }
       continue;
     }
     // Dá ~45s pro assistente do TikTok responder primeiro (ele leva ~10s).
@@ -778,6 +837,7 @@ export async function responderChatsTikTokLote({
         (analise.pediuHumano
           ? `ATENÇÃO: depois da resposta do Assistente TikTok, o cliente pediu para falar com um atendente da loja — a resposta automática não resolveu. Responda você, como atendente, sem repetir o que o assistente já disse.\n\n`
           : "") +
+        (reprocessar ? NOTA_REPROCESSO : "") +
         `Responda à(s) última(s) mensagem(ns) do cliente, considerando TODA a conversa acima.`;
       const pedir = (ctx: string) =>
         decidirResposta(client, { system, contexto: ctx, lojaId, marketplace: "tiktok_shop" });
@@ -788,7 +848,15 @@ export async function responderChatsTikTokLote({
           decisao = await pedir(contexto + AVISO_CONTATO);
           if (decisao?.resposta && contemContatoExterno(decisao.resposta)) {
             bloqueadaPorContato = true;
-            decisao = { ...decisao, precisa_humano: true, resposta: "" };
+            decisao = { ...decisao, precisa_humano: false, resposta: "" };
+          }
+        }
+        // Promessa de retorno é proibida (T-009): pede UMA reescrita.
+        if (!bloqueadaPorContato && decisao?.resposta && contemPromessaRetorno(decisao.resposta)) {
+          decisao = await pedir(contexto + AVISO_PROMESSA);
+          if (decisao?.resposta && contemContatoExterno(decisao.resposta)) {
+            bloqueadaPorContato = true;
+            decisao = { ...decisao, precisa_humano: false, resposta: "" };
           }
         }
       } catch (e) {
@@ -802,30 +870,28 @@ export async function responderChatsTikTokLote({
     const resposta = decisao?.resposta || "";
     const categoria = temTextoCliente ? decisao?.categoria || "outro" : "anexo";
     const confianca = decisao?.confianca || "baixa";
-    const aguardando = estaAguardandoHumano(c);
     const ultimaDaLoja = [...mensagensOrdenadas].reverse().find((m) => m.papel === "Loja");
 
-    let acao = decidirAcao({
+    let acao: Acao = decidirAcao({
       decisao,
       autonomo,
       temTextoCliente,
       bloqueadaPorContato,
-      jaAguardandoHumano: aguardando,
       ultimaMsgLoja: ultimaDaLoja?.texto || "",
     });
-    // A IA quis chamar gente num assunto que é do TikTok Shop: vai a
-    // orientação do app (resolve) em vez da promessa.
-    // Parceria/criador: qualquer resposta nesse assunto vira a orientação do
-    // canal de afiliados (a IA chegou a dizer que a loja 'não tem parceria').
-    const textosCliente = mensagensOrdenadas.filter((m) => m.papel === "Cliente").map((m) => m.texto).join(" ");
-    const ehParceria = RE_PARCERIA.test(textosCliente);
-    const orientacoes = ehParceria ? ORIENTACAO_PARCERIA : ORIENTACAO_TIKTOK[categoria];
-    const trocar = ehParceria ? acao.tipo !== "humano" : acao.tipo === "espera";
-    if (autonomo && trocar && orientacoes && !bloqueadaPorContato && temTextoCliente) {
-      const ultima = (ultimaDaLoja?.texto || "").trim();
-      const texto = orientacoes.find((o) => o !== ultima) ?? orientacoes[0];
-      acao = { tipo: "responder", texto };
+    // A IA não conseguiu dar uma resposta definitiva (falhou ou insistiu em
+    // prometer retorno) num assunto que é do TikTok Shop: vai a orientação
+    // pronta do app em vez de deixar o cliente sem resposta.
+    if (autonomo && acao.tipo === "humano" && !bloqueadaPorContato && temTextoCliente) {
+      const textosCliente = mensagensOrdenadas.filter((m) => m.papel === "Cliente").map((m) => m.texto).join(" ");
+      const orientacoes = RE_PARCERIA.test(textosCliente) ? ORIENTACAO_PARCERIA : ORIENTACAO_TIKTOK[categoria];
+      if (orientacoes) {
+        const ultima = (ultimaDaLoja?.texto || "").trim();
+        acao = { tipo: "responder", texto: orientacoes.find((o) => o !== ultima) ?? orientacoes[0] };
+      }
     }
+    const textoAcao = acao.tipo === "responder" || acao.tipo === "escalar" ? acao.texto : "";
+    const motivoAcao = acao.tipo === "escalar" || acao.tipo === "humano" ? acao.motivo : undefined;
 
     propostas.push({
       conversation_id: c.conversation_id,
@@ -833,8 +899,9 @@ export async function responderChatsTikTokLote({
       pergunta: pergunta || "(sem texto — anexo/imagem)",
       categoria,
       confianca,
-      acao: acao.tipo === "humano" ? "escalar" : "responder",
-      resposta: acao.tipo === "humano" ? resposta : acao.texto,
+      acao: acao.tipo === "responder" ? "responder" : acao.tipo === "silenciar" ? "silenciar" : "escalar",
+      resposta: acao.tipo === "humano" ? resposta : textoAcao,
+      motivo: motivoAcao,
     });
 
     if (!enviar) continue;
@@ -847,29 +914,34 @@ export async function responderChatsTikTokLote({
       `Cliente disse:\n"${pergunta || "(enviou um anexo/imagem)"}"`;
 
     try {
-      if (acao.tipo === "humano") {
-        const avisar = !aguardando || podeReavisar(c.escalada_em);
+      if (acao.tipo === "silenciar") {
+        await marcar(c.conversation_id, {
+          ultimo_tratado_msg_id: clienteMsgId,
+          cliente_msg_id: clienteMsgId,
+          precisa_resposta: false,
+          escalada: false,
+          motivo_escala: null,
+          categoria,
+          confianca,
+        });
+        silenciadas++;
+        await marcarComoLida(t, c.conversation_id);
+        await auditar("resolvida_sem_envio", true, null, "sem_pergunta", { pergunta, categoria });
+      } else if (acao.tipo === "humano") {
+        const avisar = !c.escalada || podeReavisar(c.escalada_em);
+        const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
         await marcar(c.conversation_id, {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
           escalada: true,
-          motivo_escala: bloqueadaPorContato
-            ? "contato_externo (IA insistiu)"
-            : aguardando
-              ? c.motivo_escala
-              : `${categoria} / confiança ${confianca}`,
+          motivo_escala: motivo,
           categoria,
           confianca,
           resposta_ia: resposta,
           ...(avisar ? { escalada_em: agora } : {}),
         });
 
-        if (avisar && aguardando) {
-          await enviarTelegram(
-            `🔁 TikTok — cliente cobrando o retorno prometido\n\n${cabecalho}\n\n` +
-              `O robô já tinha avisado que alguém da equipe ia responder — ele não vai prometer de novo. Responda pelo TikTok Shop ou em Atendimento.`
-          );
-        } else if (avisar) {
+        if (avisar) {
           const botoes = resposta
             ? [
                 [{ text: "✅ Aprovar e enviar", callback_data: `tkt:ap:${c.conversation_id}` }],
@@ -878,7 +950,7 @@ export async function responderChatsTikTokLote({
             : undefined;
 
           await enviarTelegram(
-            `🔔 TikTok Chat — você responde\n\n` +
+            `🔔 TikTok Chat — você responde (${rotuloMotivoEscala(motivo)})\n\n` +
               (bloqueadaPorContato ? `⚠️ IA pediu contato externo (bloqueado).\n\n` : "") +
               `${cabecalho}\n\n` +
               `Sugestão da IA:\n${resposta || "(sem sugestão)"}`,
@@ -887,10 +959,15 @@ export async function responderChatsTikTokLote({
         }
 
         escalados++;
+        await auditar("escalada_sem_envio", true, null, acao.motivo, { pergunta, categoria });
       } else {
-        const sendResp = await enviarMensagem(t, c.conversation_id, acao.texto);
-        if (sendResp.code !== 0) throw new Error(`TikTok send: ${sendResp.code} ${sendResp.message}`);
-        const msgId = sendResp.data?.message_id ? String(sendResp.data.message_id) : null;
+        let msgId: string | null = null;
+        if (acao.texto) {
+          const sendResp = await enviarMensagem(t, c.conversation_id, acao.texto);
+          if (sendResp.code !== 0) throw new Error(`TikTok send: ${sendResp.code} ${sendResp.message}`);
+          msgId = sendResp.data?.message_id ? String(sendResp.data.message_id) : null;
+          enviados++;
+        }
         const base = {
           ultimo_tratado_msg_id: clienteMsgId,
           cliente_msg_id: clienteMsgId,
@@ -898,55 +975,62 @@ export async function responderChatsTikTokLote({
           ultimo_remetente: "loja",
           categoria,
           confianca,
-          resposta_ia: acao.texto,
-          respondida_em: agora,
-          robo_msg_id: msgId,
+          ...(acao.texto ? { resposta_ia: acao.texto, respondida_em: agora, robo_msg_id: msgId } : {}),
         };
-        enviados++;
 
-        if (acao.tipo === "espera") {
-          // Fica como NÃO-LIDA no Seller Center de propósito: é com você.
-          // Se ele já estava esperando e cobrou de novo, re-avisa — mas sem
-          // metralhar o Telegram a cada "?" dele.
-          const avisar = !aguardando || podeReavisar(c.escalada_em);
+        if (acao.tipo === "escalar") {
+          // Desconto, frete pela loja, NF reemitida ou ameaça jurídica: o
+          // cliente JÁ recebeu a resposta útil; o caso fica em Atendimento.
+          const avisar = !c.escalada || podeReavisar(c.escalada_em);
+          const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
           await marcar(c.conversation_id, {
             ...base,
             escalada: true,
-            motivo_escala: aguardando
-              ? c.motivo_escala
-              : `${PREFIXO_AGUARDANDO}: ${bloqueadaPorContato ? "contato_externo" : categoria}`,
+            motivo_escala: motivo,
             ...(avisar ? { escalada_em: agora } : {}),
           });
           if (avisar) {
             await enviarTelegram(
-              (aguardando
-                ? `🔁 TikTok — cliente cobrando o retorno prometido`
-                : `🟡 TikTok — cliente aguardando VOCÊ`) +
-                `\n\n${cabecalho}\n\n` +
-                `O robô respondeu:\n"${acao.texto}"\n\n` +
-                `Ele não consegue resolver esse caso sozinho. Responda pelo TikTok Shop ou em Atendimento.`
+              `🟡 TikTok — caso para você decidir: ${rotuloMotivoEscala(motivo)}\n\n${cabecalho}\n\n` +
+                (acao.texto ? `O robô já respondeu:\n"${acao.texto}"\n\n` : "") +
+                `Decida pelo TikTok Shop ou em Atendimento.`
             );
           }
           escalados++;
-          // O selo de não-lida sai sempre: pro dono, "não lida" = "aberta". O
-          // caso continua esperando gente em Atendimento + Telegram; a sessão
-          // segue ativa no Seller Center (não encerramos o que precisa de humano).
           await marcarComoLida(t, c.conversation_id);
         } else {
-          await marcar(c.conversation_id, {
-            ...base,
-            ...(aguardando ? {} : { escalada: false }),
-          });
+          await marcar(c.conversation_id, { ...base, escalada: false, motivo_escala: null });
           await marcarComoLida(t, c.conversation_id);
           // Resolvido pelo robô: encerra a sessão de atendimento (sai de
           // "Atribuído") — só se a chave tiktok_encerrar_sessao estiver ligada.
-          if (!aguardando) await encerrarSessao(t, c.conversation_id);
+          await encerrarSessao(t, c.conversation_id);
         }
+        await auditar(acao.tipo === "escalar" ? "escalada_enviada" : "enviada", true, acao.texto || null, motivoAcao, {
+          pergunta,
+          categoria,
+          message_id: msgId,
+        });
       }
     } catch (e) {
-      erroEnvio = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      erroEnvio = msg;
+      // No passivo (T-009) a recusa de envio quase sempre é a janela do
+      // TikTok (conversa antiga): resolve sem envio e conta. Rate limit não.
+      if (reprocessar && !/36009002/.test(msg)) {
+        await marcar(c.conversation_id, {
+          ultimo_tratado_msg_id: clienteMsgId,
+          cliente_msg_id: clienteMsgId,
+          precisa_resposta: false,
+          escalada: false,
+          motivo_escala: "fora_janela_tiktok",
+        });
+        foraJanela++;
+        await auditar("fora_janela", false, textoAcao || null, "fora_janela", { pergunta, erro: msg.slice(0, 300) });
+      } else {
+        await auditar("erro", false, textoAcao || null, motivoAcao, { pergunta, erro: msg.slice(0, 300) });
+      }
     }
   }
 
-  return { processados: pendentes.length, enviados, escalados, propostas, erro: erroEnvio };
+  return { processados: pendentes.length, enviados, escalados, silenciadas, foraJanela, propostas, erro: erroEnvio };
 }

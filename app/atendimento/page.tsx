@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import EscaladoAcoes from "../components/EscaladoAcoes";
 import { escopoDoUsuario, filtroLojas } from "@/lib/conta";
+import { rotuloMotivoEscala } from "@/lib/chat/comum";
 
 export const dynamic = "force-dynamic";
 
@@ -48,8 +49,31 @@ export default async function AtendimentoPage({
 
   const escalados = (escaladosRaw || []) as Conversa[];
 
+  // Contagem REAL por loja e motivo (a lista acima corta em 200).
+  const { data: contagemRaw } = await supabase.rpc("atendimento_pendente_contagem", {
+    p_loja_ids: lojas ?? null,
+  });
+  const contagem = (contagemRaw || []) as {
+    loja_id: string | null;
+    marketplace: string;
+    motivo: string;
+    conversas: number;
+  }[];
+  const totalReal = contagem.reduce((s, r) => s + Number(r.conversas), 0);
+  const porLoja = new Map<string, { marketplace: string; loja_id: string | null; total: number; motivos: Map<string, number> }>();
+  for (const r of contagem) {
+    const k = `${r.marketplace}:${r.loja_id}`;
+    const e = porLoja.get(k) || { marketplace: r.marketplace, loja_id: r.loja_id, total: 0, motivos: new Map<string, number>() };
+    e.total += Number(r.conversas);
+    const rot = rotuloMotivoEscala(r.motivo);
+    e.motivos.set(rot, (e.motivos.get(rot) || 0) + Number(r.conversas));
+    porLoja.set(k, e);
+  }
+
   // Nome das lojas (são várias: sem isso não dá pra saber onde responder)
-  const lojaIds = [...new Set(escalados.map((c) => c.loja_id).filter(Boolean))];
+  const lojaIds = [
+    ...new Set([...escalados.map((c) => c.loja_id), ...contagem.map((r) => r.loja_id)].filter(Boolean)),
+  ];
   const mapaLojas = new Map<string, string>();
   if (lojaIds.length > 0) {
     const { data: lojasRows } = await supabase
@@ -99,13 +123,45 @@ export default async function AtendimentoPage({
     <div className="mx-auto max-w-[1400px] p-6">
       <h1 className="text-[22px] font-bold tracking-[-0.01em] text-texto">Atendimento Pendente</h1>
       <p className="mt-0.5 text-[13px] text-texto-2">
-        Chats que o robô escalou e precisam de você. Edite a sugestão se quiser e
-        envie, ou marque como resolvido.
+        Chats que só você decide (desconto, frete pela loja, nota reemitida, ameaça
+        jurídica). O cliente já recebeu uma resposta útil do robô; responda aqui ou
+        marque como resolvido.
       </p>
 
       <div className="mt-4 inline-block rounded-full bg-chip-amarelo-fundo px-4 py-1 text-sm font-semibold text-alerta">
-        {escalados.length} pendente(s)
+        {totalReal} pendente(s)
+        {totalReal > escalados.length ? ` · mostrando as ${escalados.length} mais recentes` : ""}
       </div>
+
+      {porLoja.size > 0 && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[...porLoja.values()]
+            .sort((a, b) => b.total - a.total)
+            .map((l) => (
+              <div key={`${l.marketplace}:${l.loja_id}`} className="rounded-xl bg-superficie p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-texto">
+                    {(l.loja_id && mapaLojas.get(l.loja_id)) || "Loja"}{" "}
+                    <span className="text-xs font-normal text-texto-2">
+                      {l.marketplace === "tiktok_shop" ? "TikTok" : "Shopee"}
+                    </span>
+                  </span>
+                  <span className="text-lg font-bold text-alerta">{l.total}</span>
+                </div>
+                <ul className="mt-2 space-y-0.5 text-xs text-texto-2">
+                  {[...l.motivos.entries()]
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([m, n]) => (
+                      <li key={m} className="flex justify-between gap-2">
+                        <span>{m}</span>
+                        <span className="tabular-nums">{n}</span>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ))}
+        </div>
+      )}
 
       <div className="mt-6 space-y-4">
         {escalados.length > 0 ? (
@@ -131,6 +187,9 @@ export default async function AtendimentoPage({
                       ? ` · ${mapaLojas.get(c.loja_id)}`
                       : ""}
                   </span>
+                  <span className="rounded-full bg-chip-amarelo-fundo px-2 py-0.5 text-xs text-alerta">
+                    {rotuloMotivoEscala(c.motivo_escala)}
+                  </span>
                   {c.categoria && (
                     <span className="rounded-full bg-chip-cinza-fundo px-2 py-0.5 text-xs text-texto">
                       {c.categoria}
@@ -148,15 +207,16 @@ export default async function AtendimentoPage({
 
                 {aguardaHumano(c) ? (
                   <p className="mt-1 text-xs text-alerta">
-                    O robô já avisou o cliente que alguém da equipe vai
+                    Regra antiga: o robô avisou o cliente que alguém da equipe ia
                     responder
-                    {c.resposta_ia ? `: “${c.resposta_ia}”` : "."} Ele está
-                    esperando a sua resposta.
+                    {c.resposta_ia ? `: “${c.resposta_ia}”` : "."}
                   </p>
                 ) : (
                   c.resposta_ia && (
                     <p className="mt-1 text-xs text-texto-2">
-                      Sugestão da IA pré-carregada abaixo (edite se quiser).
+                      {(c.motivo_escala || "").startsWith("escala:")
+                        ? `O robô já respondeu: “${c.resposta_ia}”. Falta a sua decisão.`
+                        : "Sugestão da IA pré-carregada abaixo (edite se quiser)."}
                     </p>
                   )
                 )}
@@ -164,7 +224,7 @@ export default async function AtendimentoPage({
                 <EscaladoAcoes
                   conversationId={c.conversation_id}
                   marketplace={c.marketplace}
-                  sugestao={aguardaHumano(c) ? "" : c.resposta_ia || ""}
+                  sugestao={aguardaHumano(c) || (c.motivo_escala || "").startsWith("escala:") ? "" : c.resposta_ia || ""}
                 />
               </div>
             );

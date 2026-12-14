@@ -4,18 +4,21 @@ import { supabase } from "@/lib/supabase";
 import { enviarTelegram } from "@/lib/telegram";
 import { nomeLojaPublico } from "@/lib/shopee/lojas";
 import {
+  AVISO_PROMESSA,
   contemContatoExterno,
   contemPromessaRetorno,
   decidirAcao,
   decidirResposta,
   ehMensagemPronta,
-  estaAguardandoHumano,
-  MSG_ESPERA_PADRAO,
+  FORMATO_RESPOSTA,
   podeReavisar,
+  politicaAtendimento,
   PREFIXO_AGUARDANDO,
-  REGRA_SEM_PROMESSA,
+  PREFIXO_ESCALA,
+  rotuloMotivoEscala,
   type Decisao,
 } from "@/lib/chat/comum";
+import { registrarGravacao } from "@/lib/chat/auditoria";
 
 const BASE_URL_PADRAO = "https://partner.shopeemobile.com";
 
@@ -38,26 +41,13 @@ COMO ESCREVER (muito importante):
 - No máximo 1 emoji. Não repita o nome do cliente, não encha de exclamações.
 - Vá direto na informação que resolve, com gentileza. Sem enrolação e sem prometer o que não pode cumprir.
 
-O QUE VOCÊ RESOLVE (responda, não escale):
-- Produto: responda pela descrição e pelos exemplos.
-- Envio/prazo: o pedido é despachado dentro do prazo de manuseio do anúncio; o prazo de ENTREGA aparece no acompanhamento do pedido no app da Shopee. Tranquilize e oriente a acompanhar por lá.
-- Pagamento: tratado no próprio app da Shopee (Eu > Central de Ajuda). Oriente com gentileza.
-- Devolução/Reembolso: o cliente abre pelo app (Eu > Minhas Compras > o pedido > "Devolução/Reembolso") e a loja apoia. Seja acolhedor e explique o passo a passo de forma curta.
-
 PEDIDOS DO CLIENTE (consultados AGORA na Shopee):
-- Você recebe os pedidos recentes deste cliente com a situação atual, prazo limite de envio, transportadora e os últimos eventos do rastreio. Use isso para responder "cadê meu pedido", "já foi enviado?", "quando chega?" de forma CONCRETA: diga a situação e o último evento do rastreio com a data. Isso resolve — não marque precisa_humano por causa de status de pedido.
-- Se a situação é "em preparação" e o prazo limite de envio ainda não passou, diga que está dentro do prazo e quando vence. Se passou, peça desculpa, diga que a loja vai despachar e oriente a acompanhar pelo app.
+- Você recebe os pedidos recentes deste cliente com a situação atual, prazo limite de envio, transportadora e os últimos eventos do rastreio. Use isso para responder "cadê meu pedido", "já foi enviado?", "quando chega?" de forma CONCRETA: diga a situação e o último evento do rastreio com a data.
+- Se a situação é "em preparação" e o prazo limite de envio ainda não passou, diga que está dentro do prazo e quando vence. Se passou, peça desculpa e oriente a acompanhar pelo app; se o cliente não quiser mais esperar, ele pode cancelar pelo app.
 - Se a linha do pedido NÃO trouxer "situação AGORA", não afirme envio nem entrega: diga que o andamento aparece no acompanhamento do pedido no app da Shopee.
 - A lista pode estar incompleta (só os mais recentes). Se o cliente citar um pedido que não está nela, NUNCA diga que ele "não aparece no sistema" ou que não existe — trate o pedido como válido e oriente pelo app.
 
-PROBLEMA COM O PRODUTO (defeito, veio errado, faltando item, quebrado, não funciona, não chegou mesmo constando entregue):
-- A solução é SEMPRE a mesma e resolve: abrir Devolução/Reembolso pelo app (Eu > Minhas Compras > o pedido > "Devolução/Reembolso"), escolher o motivo e anexar fotos; a Shopee analisa e a loja aprova por lá. Explique o passo a passo com acolhimento. Isso NÃO precisa de humano: precisa_humano=false, confianca="alta".
-- Só marque precisa_humano=true se o cliente JÁ abriu a solicitação e pede algo fora desse fluxo (loja pagar frete de devolução, troca direta sem devolver, desconto, reenvio).
-
-DÚVIDA DE PRODUTO SEM A INFORMAÇÃO NOS DADOS:
-- Se a descrição e os exemplos não trazem o detalhe (medida exata, material, voltagem, compatibilidade), diga com honestidade que esse detalhe não consta no anúncio e aponte onde o cliente consegue ver o que existe (fotos, variações, descrição). Isso NÃO precisa de humano: precisa_humano=false. Nunca invente o dado.
-
-${REGRA_SEM_PROMESSA}
+${politicaAtendimento("shopee")}
 
 DISPONIBILIDADE / CORES / VARIAÇÕES — regra crítica:
 - Você NÃO tem o estoque por cor/variação. Então NUNCA diga que uma cor, tamanho ou variação específica está indisponível — isso costuma ser informação ERRADA.
@@ -69,12 +59,16 @@ CONTATO FORA DA SHOPEE — regra crítica (a Shopee BLOQUEIA a mensagem e pode p
 - Todo o atendimento acontece AQUI, pelo chat da Shopee. Se o cliente pedir contato externo ou mandar um número, responda com gentileza que a loja atende só por aqui mesmo, pelo chat, e resolva a dúvida dele por aqui.
 - Mesmo que os exemplos antigos da loja ou a conversa tenham pedido contato externo, NÃO repita isso.
 
-QUANDO precisa_humano=true: só quando o caso exige uma decisão ou conferência que só uma pessoa da loja consegue fazer (loja pagar frete da devolução, desconto/negociação, pedido que chegou errado ou faltando item, exceção fora do padrão) ou quando faltam dados pra responder com segurança. Se a conversa mostra que a loja JÁ disse que ia verificar/retornar e o cliente está cobrando, marque precisa_humano=true — não invente uma resposta nova nem repita a promessa. Nesses casos o sistema avisa uma pessoa da equipe na hora, e o campo "resposta" deve ser UMA mensagem curta e tranquila que (1) quando existir, diga o que o cliente JÁ pode fazer agora pelo app (ex.: abrir a Devolução/Reembolso do pedido) e (2) diga que alguém da equipe vai olhar o caso e responder por aqui — sem prazo em minutos e sem NUNCA mencionar escalação, prioridade ou processos internos. O campo "resposta" NUNCA fica vazio: todo cliente recebe uma resposta. Na dúvida entre responder e escalar, prefira RESPONDER com a orientação padrão (confianca="alta").
-
-Categorias: "produto" | "envio_prazo" | "pagamento" | "devolucao_reembolso" | "defeito" | "outro".
-
-Responda em JSON com os campos: categoria, confianca ("alta" ou "baixa"), precisa_humano (true/false) e resposta (o texto que vai para o cliente).`;
+${FORMATO_RESPOSTA}`;
 }
+
+// Conversa reprocessada (T-009): a regra antiga prometeu retorno e ninguém voltou.
+const NOTA_REPROCESSO =
+  "ATENÇÃO: a última mensagem da loja nesta conversa foi uma promessa de que a equipe ia responder, e ninguém voltou. Ignore essa promessa: responda AGORA, de forma definitiva, à dúvida ou pedido do cliente que veio antes dela, começando com um pedido de desculpa curto pela demora. sem_pergunta=true só se o cliente não fez nenhuma pergunta nem pedido em toda a conversa.\n\n";
+
+// Enviada quando a Shopee recusa o conteúdo da resposta da IA.
+const MSG_RESERVA_SHOPEE =
+  "Oi! Pra resolver pelo app: se for algum problema com o produto, abra a Devolução/Reembolso no pedido (Eu > Minhas Compras > o pedido), com fotos; se for dúvida do produto, os detalhes estão na descrição e nas variações do anúncio 😊";
 
 type Token = { accessToken: string; shopId: string };
 
@@ -303,56 +297,95 @@ export type PropostaChat = {
   pergunta: string;
   categoria: string;
   confianca: string;
-  acao: "responder" | "escalar";
+  acao: "responder" | "escalar" | "silenciar";
   resposta: string;
+  motivo?: string;
 };
 
 export type ResultadoChat = {
   processados: number;
   enviados: number;
   escalados: number;
+  silenciadas?: number;
   foraJanela?: number;
   propostas: PropostaChat[];
   erro?: string;
 };
 
+// Janela de mensagem da Shopee: só dá pra escrever se o cliente falou nos
+// últimos 7 dias (ou comprou em 30 / tem devolução aberta — a API decide).
+export const JANELA_SHOPEE_DIAS = 7;
+
 // Processa conversas pendentes (cliente foi o último a falar). Se enviar=false,
 // apenas gera as respostas propostas (sem enviar nem marcar) — modo de revisão.
+// reprocessar=true (T-009): em vez das pendentes, pega as conversas que a regra
+// antiga deixou "aguardando humano" dentro da janela e dá a resposta final.
 export async function responderChatsLote({
   lojaId,
   limite = 10,
   enviar = false,
   autonomo = false,
+  reprocessar = false,
+  tarefa,
 }: {
   lojaId: string;
   limite?: number;
   enviar?: boolean;
   autonomo?: boolean;
+  reprocessar?: boolean;
+  tarefa?: string;
 }): Promise<ResultadoChat> {
-  // Busca folgada e filtra aqui: as já tratadas (escaladas esperando você)
-  // continuam com precisa_resposta=true e, com um limite curto, ocupavam a
-  // janela inteira e escondiam as conversas novas.
-  const { data: conversas } = await supabase
-    .from("chat_conversas")
-    .select(
-      "conversation_id, to_id, to_name, item_id, ultima_mensagem, latest_message_id, ultimo_tratado_msg_id, escalada, motivo_escala, escalada_em"
-    )
-    .eq("marketplace", "shopee")
-    .eq("loja_id", lojaId)
-    .eq("precisa_resposta", true)
-    .order("ultima_mensagem_ts", { ascending: false })
-    .limit(200);
+  const colunas =
+    "conversation_id, to_id, to_name, item_id, ultima_mensagem, latest_message_id, ultimo_tratado_msg_id, escalada, motivo_escala, escalada_em";
+  let pendentes: {
+    conversation_id: string;
+    to_id: string | null;
+    to_name: string | null;
+    item_id: number | null;
+    ultima_mensagem: string | null;
+    latest_message_id: string | null;
+    ultimo_tratado_msg_id: string | null;
+    escalada: boolean | null;
+    motivo_escala: string | null;
+    escalada_em: string | null;
+  }[];
+  if (reprocessar) {
+    const desde = (Date.now() - JANELA_SHOPEE_DIAS * 864e5) * 1_000_000; // ns
+    const { data } = await supabase
+      .from("chat_conversas")
+      .select(colunas)
+      .eq("marketplace", "shopee")
+      .eq("loja_id", lojaId)
+      .eq("escalada", true)
+      .like("motivo_escala", `${PREFIXO_AGUARDANDO}%`)
+      .gt("ultima_mensagem_ts", desde)
+      .order("ultima_mensagem_ts", { ascending: false })
+      .limit(limite);
+    pendentes = data || [];
+  } else {
+    // Busca folgada e filtra aqui: as já tratadas continuam com
+    // precisa_resposta=true e, com um limite curto, ocupavam a janela inteira
+    // e escondiam as conversas novas.
+    const { data: conversas } = await supabase
+      .from("chat_conversas")
+      .select(colunas)
+      .eq("marketplace", "shopee")
+      .eq("loja_id", lojaId)
+      .eq("precisa_resposta", true)
+      .order("ultima_mensagem_ts", { ascending: false })
+      .limit(200);
 
-  const pendentes = (conversas || [])
-    .filter(
-      (c) =>
-        String(c.ultimo_tratado_msg_id ?? "") !==
-        String(c.latest_message_id ?? "")
-    )
-    .slice(0, limite);
+    pendentes = (conversas || [])
+      .filter(
+        (c) =>
+          String(c.ultimo_tratado_msg_id ?? "") !==
+          String(c.latest_message_id ?? "")
+      )
+      .slice(0, limite);
+  }
 
   if (pendentes.length === 0) {
-    return { processados: 0, enviados: 0, escalados: 0, propostas: [] };
+    return { processados: 0, enviados: 0, escalados: 0, silenciadas: 0, propostas: [] };
   }
 
   const token = await obterToken(lojaId);
@@ -402,6 +435,7 @@ export async function responderChatsLote({
   let enviados = 0;
   let escalados = 0;
   let foraJanela = 0;
+  let silenciadas = 0;
   let erroEnvio: string | undefined;
   const propostas: PropostaChat[] = [];
 
@@ -526,6 +560,7 @@ export async function responderChatsLote({
         `=== PEDIDOS RECENTES DESTE CLIENTE NA LOJA ===\n${pedidosTxt(pedidos)}\n\n` +
         `=== RESPOSTAS ANTERIORES DA LOJA NESTE PRODUTO ===\n${historicoTxt}\n\n` +
         `=== CONVERSA ATUAL COM ESTE CLIENTE (do início ao fim) ===\n${conversaComFallback}\n\n` +
+        (reprocessar ? NOTA_REPROCESSO : "") +
         `Responda à(s) última(s) mensagem(ns) do cliente, considerando TODA a conversa acima.`;
       const pedir = (ctx: string) =>
         decidirResposta(client, { system, contexto: ctx, lojaId, marketplace: "shopee" });
@@ -534,12 +569,21 @@ export async function responderChatsLote({
         decisao = await pedir(contexto);
         // Guarda: resposta com contato fora da Shopee (WhatsApp, telefone,
         // e-mail, link) é bloqueada no envio e pode punir a loja. Pede UMA
-        // reescrita; se insistir, não envia — vai pra você no Telegram.
+        // reescrita; se insistir, vai a mensagem padrão "atendemos só por aqui".
         if (decisao?.resposta && contemContatoExterno(decisao.resposta)) {
           decisao = await pedir(contexto + AVISO_CONTATO);
           if (decisao?.resposta && contemContatoExterno(decisao.resposta)) {
             bloqueadaPorContato = true;
-            decisao = { ...decisao, precisa_humano: true, resposta: "" };
+            decisao = { ...decisao, precisa_humano: false, resposta: "" };
+          }
+        }
+        // Guarda: promessa de retorno ("a equipe vai responder") é proibida
+        // desde a T-009. Pede UMA reescrita; se insistir, não envia.
+        if (!bloqueadaPorContato && decisao?.resposta && contemPromessaRetorno(decisao.resposta)) {
+          decisao = await pedir(contexto + AVISO_PROMESSA);
+          if (decisao?.resposta && contemContatoExterno(decisao.resposta)) {
+            bloqueadaPorContato = true;
+            decisao = { ...decisao, precisa_humano: false, resposta: "" };
           }
         }
       } catch (e) {
@@ -555,7 +599,6 @@ export async function responderChatsLote({
     const resposta = decisao?.resposta || "";
     const categoria = temTextoCliente ? decisao?.categoria || "outro" : "anexo";
     const confianca = decisao?.confianca || "baixa";
-    const aguardando = estaAguardandoHumano(c);
     const ultimaDaLoja = [...mensagensOrdenadas].reverse().find((m) => m.de_loja);
 
     const acao = decidirAcao({
@@ -563,9 +606,10 @@ export async function responderChatsLote({
       autonomo,
       temTextoCliente,
       bloqueadaPorContato,
-      jaAguardandoHumano: aguardando,
       ultimaMsgLoja: ultimaDaLoja?.texto || "",
     });
+    const textoAcao = acao.tipo === "responder" || acao.tipo === "escalar" ? acao.texto : "";
+    const motivoAcao = acao.tipo === "escalar" || acao.tipo === "humano" ? acao.motivo : undefined;
 
     propostas.push({
       conversation_id: c.conversation_id,
@@ -573,8 +617,9 @@ export async function responderChatsLote({
       pergunta: pergunta || "(sem texto — anexo/imagem)",
       categoria,
       confianca,
-      acao: acao.tipo === "humano" ? "escalar" : "responder",
-      resposta: acao.tipo === "humano" ? resposta : acao.texto,
+      acao: acao.tipo === "responder" ? "responder" : acao.tipo === "silenciar" ? "silenciar" : "escalar",
+      resposta: acao.tipo === "humano" ? resposta : textoAcao,
+      motivo: motivoAcao,
     });
 
     if (!enviar) continue; // modo revisão: não envia nem marca
@@ -586,32 +631,50 @@ export async function responderChatsLote({
       `Produto: ${nomeProduto}\n` +
       `Assunto: ${categoria} (confiança ${confianca})\n\n` +
       `Cliente disse:\n"${pergunta || "(enviou um anexo/imagem)"}"`;
+    // Auditoria (só quando roda por tarefa da fila): cada envio e cada
+    // conversa resolvida sem envio, com a resposta da plataforma.
+    const auditar = (acaoLog: string, ok: boolean, texto: string | null, motivo?: string | null, resp?: unknown) =>
+      tarefa
+        ? registrarGravacao({
+            tarefa,
+            marketplace: "shopee",
+            loja_id: lojaId,
+            alvo: c.conversation_id,
+            acao: acaoLog,
+            texto,
+            motivo: motivo ?? null,
+            ok,
+            resposta: { cliente: c.to_name, pergunta, categoria, ...(resp && typeof resp === "object" ? resp : { retorno: resp ?? null }) },
+          })
+        : Promise.resolve();
 
     try {
-      if (acao.tipo === "humano") {
-        // Cliente já foi avisado e cobrou de novo: re-avisa você, mas sem
-        // metralhar o Telegram a cada "?" dele.
-        const avisar = !aguardando || podeReavisar(c.escalada_em);
+      if (acao.tipo === "silenciar") {
+        // Agradecimento/ok/figurinha: não responde nem escala.
+        await marcar(c.conversation_id, {
+          ultimo_tratado_msg_id: c.latest_message_id,
+          precisa_resposta: false,
+          escalada: false,
+          motivo_escala: null,
+          categoria,
+          confianca,
+        });
+        silenciadas++;
+        await auditar("resolvida_sem_envio", true, null, "sem_pergunta");
+      } else if (acao.tipo === "humano") {
+        // Não envia nada: modo aprovação ou a IA não conseguiu responder.
+        const avisar = !c.escalada || podeReavisar(c.escalada_em);
         await marcar(c.conversation_id, {
           ultimo_tratado_msg_id: c.latest_message_id,
           escalada: true,
-          motivo_escala: bloqueadaPorContato
-            ? "contato_externo (IA insistiu em contato fora da Shopee)"
-            : aguardando
-              ? c.motivo_escala
-              : `${categoria} / confiança ${confianca}`,
+          motivo_escala: `${PREFIXO_ESCALA}: ${acao.motivo}`,
           categoria,
           confianca,
           resposta_ia: resposta,
           ...(avisar ? { escalada_em: agora } : {}),
         });
 
-        if (avisar && aguardando) {
-          await enviarTelegram(
-            `🔁 Cliente cobrando o retorno prometido\n\n${cabecalho}\n\n` +
-              `O robô já tinha avisado que alguém da equipe ia responder — ele não vai prometer de novo. Responda pelo chat da Shopee ou em Atendimento.`
-          );
-        } else if (avisar) {
+        if (avisar) {
           // Se houver sugestão, oferece aprovar com 1 toque.
           const botoes = resposta
             ? [
@@ -631,10 +694,7 @@ export async function responderChatsLote({
             : undefined;
 
           await enviarTelegram(
-            `🔔 Chat para você responder\n\n` +
-              (bloqueadaPorContato
-                ? `⚠️ A IA insistiu em pedir contato fora da Shopee (bloqueado). Responda por aqui, pelo chat.\n\n`
-                : "") +
+            `🔔 Chat para você responder (${rotuloMotivoEscala(`${PREFIXO_ESCALA}: ${acao.motivo}`)})\n\n` +
               `${cabecalho}\n\n` +
               `Sugestão da IA:\n${resposta || "(sem sugestão)"}`,
             botoes
@@ -642,82 +702,69 @@ export async function responderChatsLote({
         }
 
         escalados++;
+        await auditar("escalada_sem_envio", true, null, acao.motivo);
       } else {
-        const msgId = await enviarMensagem(token, String(c.to_id), acao.texto);
+        const msgId = acao.texto ? await enviarMensagem(token, String(c.to_id), acao.texto) : null;
         const base = {
           ultimo_tratado_msg_id: c.latest_message_id,
           precisa_resposta: false,
           ultimo_remetente: "loja",
           categoria,
           confianca,
-          resposta_ia: acao.texto,
-          respondida_em: agora,
-          robo_msg_id: msgId,
+          ...(acao.texto ? { resposta_ia: acao.texto, respondida_em: agora, robo_msg_id: msgId } : {}),
         };
-        enviados++;
+        if (acao.texto) enviados++;
 
-        if (acao.tipo === "espera") {
-          // O cliente recebeu "alguém da equipe vai te responder": agora isso
-          // TEM de chegar em você (antes a promessa saía e ninguém era avisado).
-          // Se ele já estava esperando e cobrou de novo, re-avisa — mas sem
-          // metralhar o Telegram a cada "?" dele.
-          const avisar = !aguardando || podeReavisar(c.escalada_em);
+        if (acao.tipo === "escalar") {
+          // Desconto, frete pela loja, NF reemitida ou ameaça jurídica: o
+          // cliente JÁ recebeu uma resposta útil e definitiva; o caso fica na
+          // tela Atendimento Pendente para você decidir.
+          const avisar = !c.escalada || podeReavisar(c.escalada_em);
+          const motivo = `${PREFIXO_ESCALA}: ${acao.motivo}`;
           await marcar(c.conversation_id, {
             ...base,
             escalada: true,
-            motivo_escala: aguardando
-              ? c.motivo_escala
-              : `${PREFIXO_AGUARDANDO}: ${bloqueadaPorContato ? "contato_externo" : categoria}`,
+            motivo_escala: motivo,
             ...(avisar ? { escalada_em: agora } : {}),
           });
           if (avisar) {
             await enviarTelegram(
-              (aguardando
-                ? `🔁 Cliente cobrando o retorno prometido`
-                : `🟡 Cliente aguardando VOCÊ`) +
-                `\n\n${cabecalho}\n\n` +
-                `O robô respondeu:\n"${acao.texto}"\n\n` +
-                `Ele não consegue resolver esse caso sozinho. Responda pelo chat da Shopee ou em Atendimento.`
+              `🟡 Caso para você decidir — ${rotuloMotivoEscala(motivo)}\n\n${cabecalho}\n\n` +
+                (acao.texto ? `O robô já respondeu:\n"${acao.texto}"\n\n` : "") +
+                `Decida pelo chat da Shopee ou em Atendimento.`
             );
           }
           escalados++;
         } else {
-          // Resposta normal. Se a conversa espera um humano, continua esperando.
-          await marcar(c.conversation_id, {
-            ...base,
-            ...(aguardando ? {} : { escalada: false }),
-          });
+          // Resposta que resolve: sai da tela Atendimento Pendente.
+          await marcar(c.conversation_id, { ...base, escalada: false, motivo_escala: null });
         }
+        await auditar(acao.tipo === "escalar" ? "escalada_enviada" : "enviada", true, acao.texto || null, motivoAcao, { message_id: msgId });
       }
     } catch (e) {
       // falha no envio: registra o motivo (antes era engolido).
       const msg = e instanceof Error ? e.message : String(e);
       erroEnvio = msg;
       // Shopee recusou o CONTEÚDO (contato externo/palavra sensível): reenviar
-      // o mesmo texto não resolve. Marca como tratada, escala e avisa — antes
-      // ficava em loop regenerando (e pagando IA) a cada rodada de 2 min.
+      // o mesmo texto não resolve. Manda a orientação neutra no lugar, marca
+      // como tratada e avisa — antes ficava em loop regenerando a cada rodada.
       if (RE_ERRO_CONTEUDO.test(msg)) {
-        // O cliente não pode ficar sem resposta por causa do bloqueio: manda
-        // o aviso padrão (texto neutro) no lugar do que a Shopee recusou.
         let reserva: Record<string, unknown> | null = null;
         try {
-          const id = await enviarMensagem(token, String(c.to_id), MSG_ESPERA_PADRAO);
-          reserva = { precisa_resposta: false, ultimo_remetente: "loja", respondida_em: agora, robo_msg_id: id };
+          const id = await enviarMensagem(token, String(c.to_id), MSG_RESERVA_SHOPEE);
+          reserva = { precisa_resposta: false, ultimo_remetente: "loja", respondida_em: agora, robo_msg_id: id, resposta_ia: MSG_RESERVA_SHOPEE };
           enviados++;
         } catch {
-          // nem o aviso passou: fica pendente pra você (o Telegram abaixo avisa)
+          // nem a orientação passou: fica pendente pra você (o Telegram abaixo avisa)
         }
         await marcar(c.conversation_id, {
           ultimo_tratado_msg_id: c.latest_message_id,
           escalada: true,
           escalada_em: agora,
-          motivo_escala: reserva
-            ? `${PREFIXO_AGUARDANDO}: bloqueado_shopee`
-            : `bloqueado_shopee: ${msg.slice(0, 160)}`,
+          motivo_escala: `${PREFIXO_ESCALA}: bloqueado_shopee`,
           categoria,
           confianca,
-          resposta_ia: reserva ? MSG_ESPERA_PADRAO : resposta,
-          ...(reserva || {}),
+          ...(reserva || { resposta_ia: textoAcao || resposta }),
         });
         await enviarTelegram(
           `🚫 Shopee bloqueou a resposta do robô\n\n` +
@@ -726,27 +773,29 @@ export async function responderChatsLote({
             `Produto: ${nomeProduto}\n` +
             `Motivo: ${msg.slice(0, 200)}\n\n` +
             `Cliente disse:\n"${pergunta}"\n\n` +
-            `Responda por aqui, pelo chat da Shopee, sem contato externo.`
+            (reserva ? `Foi enviada a orientação padrão no lugar.` : `Responda por aqui, pelo chat da Shopee, sem contato externo.`)
         );
         escalados++;
+        await auditar("bloqueada_shopee", false, reserva ? MSG_RESERVA_SHOPEE : null, "bloqueado_shopee", { erro: msg.slice(0, 300) });
         continue;
       }
       // Fora da janela de mensagem da Shopee (só dá pra responder se o cliente
       // falou nos últimos 7 dias / comprou em 30 dias / tem devolução aberta):
-      // não adianta re-tentar — nem manualmente dá. Marca como tratada pra não
-      // travar a fila reprocessando a mesma conversa a cada rodada.
+      // nem manualmente dá. Marca como resolvida sem envio (sai da tela).
       if (/forbidden|only message the buyer/i.test(msg)) {
         await marcar(c.conversation_id, {
           ultimo_tratado_msg_id: c.latest_message_id,
           precisa_resposta: false,
-          escalada: true,
+          escalada: false,
           motivo_escala: "fora_janela_shopee",
           categoria,
           confianca,
-          resposta_ia: resposta,
         });
         foraJanela++;
+        await auditar("fora_janela", false, null, "fora_janela", { erro: msg.slice(0, 300) });
+        continue;
       }
+      await auditar("erro", false, textoAcao || null, motivoAcao, { erro: msg.slice(0, 300) });
       // outros erros (token/rede/transitório): deixa pendente pra próxima rodada.
     }
   }
@@ -755,6 +804,7 @@ export async function responderChatsLote({
     processados: pendentes.length,
     enviados,
     escalados,
+    silenciadas,
     foraJanela,
     propostas,
     erro: erroEnvio,

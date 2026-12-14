@@ -16,6 +16,7 @@ const ROTAS_CRON = [
   "/api/shopee/avaliacoes/sincronizar",
   "/api/shopee/chat/sincronizar",
   "/api/shopee/chat/responder",
+  "/api/chat/passivo",
   "/api/shopee/produtos/descricoes",
   "/api/shopee/produtos/variacoes",
   "/api/shopee/carteira/sincronizar",
